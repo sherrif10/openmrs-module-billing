@@ -9,6 +9,8 @@
  */
 package org.openmrs.module.billing.api;
 
+import org.openmrs.annotation.Authorized;
+import org.openmrs.module.billing.api.util.PrivilegeConstants;
 import org.openmrs.api.OpenmrsService;
 import org.openmrs.module.billing.api.model.CashierItemPrice;
 
@@ -50,6 +52,7 @@ public interface CashierItemPriceService extends OpenmrsService {
 	 * @return the saved cashier item price
 	 * @throws IllegalArgumentException if cashierItemPrice is null
 	 */
+	@Authorized({ PrivilegeConstants.MANAGE_METADATA })
 	CashierItemPrice saveCashierItemPrice(CashierItemPrice cashierItemPrice);
 	
 	/**
@@ -59,6 +62,7 @@ public interface CashierItemPriceService extends OpenmrsService {
 	 * @param reason the reason for retiring
 	 * @throws IllegalArgumentException if cashierItemPrice is null or reason is empty
 	 */
+	@Authorized({ PrivilegeConstants.MANAGE_METADATA })
 	void retireCashierItemPrice(CashierItemPrice cashierItemPrice, String reason);
 	
 	/**
@@ -68,6 +72,7 @@ public interface CashierItemPriceService extends OpenmrsService {
 	 * @return the unretired cashier item price
 	 * @throws IllegalArgumentException if cashierItemPrice is null
 	 */
+	@Authorized({ PrivilegeConstants.MANAGE_METADATA })
 	CashierItemPrice unretireCashierItemPrice(CashierItemPrice cashierItemPrice);
 	
 	/**
@@ -76,5 +81,6 @@ public interface CashierItemPriceService extends OpenmrsService {
 	 * @param cashierItemPrice the cashier item price to purge
 	 * @throws IllegalArgumentException if cashierItemPrice is null
 	 */
+	@Authorized({ PrivilegeConstants.PURGE_METADATA })
 	void purgeCashierItemPrice(CashierItemPrice cashierItemPrice);
 }
