@@ -13,6 +13,8 @@
  */
 package org.openmrs.module.billing.api;
 
+import org.openmrs.annotation.Authorized;
+import org.openmrs.module.billing.api.util.PrivilegeConstants;
 import org.openmrs.api.OpenmrsService;
 import org.openmrs.module.billing.api.model.PaymentMode;
 
@@ -54,6 +56,7 @@ public interface PaymentModeService extends OpenmrsService {
 	 * @return the saved payment mode
 	 * @throws NullPointerException if paymentMode is null
 	 */
+	@Authorized({ PrivilegeConstants.MANAGE_METADATA })
 	PaymentMode savePaymentMode(PaymentMode paymentMode);
 	
 	/**
@@ -64,6 +67,7 @@ public interface PaymentModeService extends OpenmrsService {
 	 * @return the retired payment mode
 	 * @throws IllegalArgumentException if reason is empty or null
 	 */
+	@Authorized({ PrivilegeConstants.MANAGE_METADATA })
 	PaymentMode retirePaymentMode(PaymentMode paymentMode, String reason);
 	
 	/**
@@ -72,6 +76,7 @@ public interface PaymentModeService extends OpenmrsService {
 	 * @param paymentMode the payment mode to unretire
 	 * @return the unretired payment mode
 	 */
+	@Authorized({ PrivilegeConstants.MANAGE_METADATA })
 	PaymentMode unretirePaymentMode(PaymentMode paymentMode);
 	
 	/**
@@ -80,5 +85,6 @@ public interface PaymentModeService extends OpenmrsService {
 	 * @param paymentMode the payment mode to purge
 	 * @throws NullPointerException if paymentMode is null
 	 */
+	@Authorized({ PrivilegeConstants.PURGE_METADATA })
 	void purgePaymentMode(PaymentMode paymentMode);
 }
