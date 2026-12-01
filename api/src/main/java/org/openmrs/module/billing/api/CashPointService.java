@@ -34,7 +34,7 @@ public interface CashPointService extends OpenmrsService {
 	 * @param id the cash point id
 	 * @return the cash point or {@code null} if not found
 	 */
-	@Authorized({ PrivilegeConstants.MANAGE_METADATA })
+	@Authorized({ PrivilegeConstants.VIEW_METADATA })
 	CashPoint getCashPoint(Integer id);
 	
 	/**
@@ -43,7 +43,7 @@ public interface CashPointService extends OpenmrsService {
 	 * @param uuid the cash point uuid
 	 * @return the cash point or {@code null} if not found
 	 */
-	@Authorized({ PrivilegeConstants.MANAGE_METADATA })
+	@Authorized({ PrivilegeConstants.VIEW_METADATA })
 	CashPoint getCashPointByUuid(String uuid);
 	
 	/**
@@ -53,7 +53,7 @@ public interface CashPointService extends OpenmrsService {
 	 * @param pagingInfo optional paging information
 	 * @return a list of cash points matching the criteria, or an empty list if none found
 	 */
-	@Authorized({ PrivilegeConstants.MANAGE_METADATA })
+	@Authorized({ PrivilegeConstants.VIEW_METADATA })
 	List<CashPoint> getCashPoints(CashPointSearch cashPointSearch, PagingInfo pagingInfo);
 	
 	/**
@@ -64,7 +64,7 @@ public interface CashPointService extends OpenmrsService {
 	 * @return a list of cash points at the location, or an empty list if none found
 	 * @throws IllegalArgumentException if location is null
 	 */
-	@Authorized({ PrivilegeConstants.MANAGE_METADATA })
+	@Authorized({ PrivilegeConstants.VIEW_METADATA })
 	List<CashPoint> getCashPointsByLocation(Location location, boolean includeRetired);
 	
 	/**
@@ -76,7 +76,7 @@ public interface CashPointService extends OpenmrsService {
 	 * @return a list of cash points at the location, or an empty list if none found
 	 * @throws IllegalArgumentException if location is null
 	 */
-	@Authorized({ PrivilegeConstants.MANAGE_METADATA })
+	@Authorized({ PrivilegeConstants.VIEW_METADATA })
 	List<CashPoint> getCashPointsByLocation(Location location, boolean includeRetired, PagingInfo pagingInfo);
 	
 	/**
@@ -89,7 +89,7 @@ public interface CashPointService extends OpenmrsService {
 	 * @throws IllegalArgumentException if location is null, name is null/empty, or name exceeds 255
 	 *             characters
 	 */
-	@Authorized({ PrivilegeConstants.MANAGE_METADATA })
+	@Authorized({ PrivilegeConstants.VIEW_METADATA })
 	List<CashPoint> getCashPointsByLocationAndName(Location location, String name, boolean includeRetired);
 	
 	/**
@@ -103,7 +103,7 @@ public interface CashPointService extends OpenmrsService {
 	 * @throws IllegalArgumentException if location is null, name is null/empty, or name exceeds 255
 	 *             characters
 	 */
-	@Authorized({ PrivilegeConstants.MANAGE_METADATA })
+	@Authorized({ PrivilegeConstants.VIEW_METADATA })
 	List<CashPoint> getCashPointsByLocationAndName(Location location, String name, boolean includeRetired,
 	        PagingInfo pagingInfo);
 	
@@ -113,7 +113,7 @@ public interface CashPointService extends OpenmrsService {
 	 * @param includeRetired whether to include retired cash points
 	 * @return a list of all cash points, or an empty list if none found
 	 */
-	@Authorized({ PrivilegeConstants.MANAGE_METADATA })
+	@Authorized({ PrivilegeConstants.VIEW_METADATA })
 	List<CashPoint> getAllCashPoints(boolean includeRetired);
 	
 	/**
