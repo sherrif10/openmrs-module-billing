@@ -13,6 +13,8 @@
  */
 package org.openmrs.module.billing.api;
 
+import org.openmrs.annotation.Authorized;
+import org.openmrs.module.billing.api.util.PrivilegeConstants;
 import java.util.List;
 
 import org.openmrs.module.billing.api.base.entity.IMetadataDataService;
@@ -24,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public interface ItemPriceService extends IMetadataDataService<CashierItemPrice> {
 	
+	@Authorized({ PrivilegeConstants.MANAGE_METADATA })
 	CashierItemPrice save(CashierItemPrice price);
 	
 	List<CashierItemPrice> getItemPrice(StockItem stockItem);
