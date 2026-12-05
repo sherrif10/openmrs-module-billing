@@ -34,8 +34,10 @@ public interface Pay1InvoiceService extends OpenmrsService {
 	List<Pay1Invoice> getPay1Invoices(Pay1InvoiceStatus status, Date since, int limit);
 	
 	/**
-	 * PENDING bills created between the two dates that were never handed to Pay1, oldest first.
+	 * PENDING bills created between the two dates that were never handed to Pay1, oldest first, made
+	 * during a visit paid with the given billing payment mode (visit attribute).
 	 */
 	@Authorized({ PrivilegeConstants.VIEW_BILLS })
-	List<Bill> getBillsToSend(Date createdFrom, Date createdBefore, int limit);
+	List<Bill> getBillsToSend(Date createdFrom, Date createdBefore, String visitAttributeType, String paymentModeUuid,
+	        int limit);
 }

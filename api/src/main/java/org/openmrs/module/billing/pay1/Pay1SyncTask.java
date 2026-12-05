@@ -47,7 +47,8 @@ public class Pay1SyncTask extends AbstractTask {
 			return;
 		}
 		Date before = DateUtils.addMinutes(new Date(), -sending.getDelayMinutes());
-		List<Bill> bills = Context.getService(Pay1InvoiceService.class).getBillsToSend(sending.getSendFrom(), before, BATCH);
+		List<Bill> bills = Context.getService(Pay1InvoiceService.class).getBillsToSend(sending.getSendFrom(), before,
+		    Pay1Visits.visitPaymentAttributeType(), Pay1Visits.PAY1_PAYMENT_MODE_UUID, BATCH);
 		Pay1Sender sender = new Pay1Sender();
 		for (Bill bill : bills) {
 			try {

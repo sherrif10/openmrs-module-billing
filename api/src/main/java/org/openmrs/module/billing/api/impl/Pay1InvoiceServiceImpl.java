@@ -51,7 +51,8 @@ public class Pay1InvoiceServiceImpl extends BaseOpenmrsService implements Pay1In
 	
 	@Override
 	@Transactional(readOnly = true)
-	public List<Bill> getBillsToSend(Date createdFrom, Date createdBefore, int limit) {
-		return dao.getBillsToSend(createdFrom, createdBefore, limit);
+	public List<Bill> getBillsToSend(Date createdFrom, Date createdBefore, String visitAttributeType, String paymentModeUuid,
+	        int limit) {
+		return dao.getBillsToSend(createdFrom, createdBefore, visitAttributeType, paymentModeUuid, limit);
 	}
 }
