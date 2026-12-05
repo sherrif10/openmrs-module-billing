@@ -19,7 +19,10 @@ import java.util.Date;
  */
 public class Pay1Visits {
 	
-	/** The "Pay1" billing payment mode, the same on every server. */
+	/**
+	 * The "Pay1" billing payment mode, the same on every server (Liquibase
+	 * medihealth.billing-pay1-002).
+	 */
 	public static final String PAY1_PAYMENT_MODE_UUID = "4f1c9d2e-7a3b-4e5f-9c1d-2b3a4c5d6e01";
 	
 	public static final String PAY1_PAYMENT_MODE_NAME = "Pay1";
@@ -32,19 +35,6 @@ public class Pay1Visits {
 	public static String visitPaymentAttributeType() {
 		return StringUtils.defaultIfBlank(Context.getAdministrationService().getGlobalProperty(VISIT_PAYMENT_ATTRIBUTE),
 		    DEFAULT_VISIT_PAYMENT_ATTRIBUTE);
-	}
-	
-	/** Creates the "Pay1" payment mode if it is missing (module start). */
-	public static void ensurePaymentMode() {
-		PaymentModeService service = Context.getService(PaymentModeService.class);
-		if (service.getPaymentModeByUuid(PAY1_PAYMENT_MODE_UUID) != null) {
-			return;
-		}
-		PaymentMode mode = new PaymentMode();
-		mode.setUuid(PAY1_PAYMENT_MODE_UUID);
-		mode.setName(PAY1_PAYMENT_MODE_NAME);
-		mode.setDescription("MediHealth: the patient pays from their own Pay1 account; the bill is sent to Pay1One");
-		service.savePaymentMode(mode);
 	}
 	
 	/**
