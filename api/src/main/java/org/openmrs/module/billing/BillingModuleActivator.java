@@ -19,7 +19,6 @@ import org.openmrs.module.BaseModuleActivator;
 import org.openmrs.module.Module;
 import org.openmrs.module.ModuleFactory;
 import org.openmrs.module.billing.pay1.Pay1SyncTask;
-import org.openmrs.module.billing.pay1.Pay1Visits;
 import org.openmrs.module.billing.web.CashierWebConstants;
 import org.openmrs.module.web.WebModuleUtil;
 import org.openmrs.scheduler.SchedulerService;
@@ -47,12 +46,6 @@ public class BillingModuleActivator extends BaseModuleActivator {
 	@Override
 	public void started() {
 		registerPay1SyncTask();
-		try {
-			Pay1Visits.ensurePaymentMode();
-		}
-		catch (Exception e) {
-			log.error("Could not create the Pay1 payment mode", e);
-		}
 		log.info("OpenMRS Billing Module started");
 	}
 	
