@@ -1,0 +1,57 @@
+package org.openmrs.module.billing.api.impl;
+
+import org.openmrs.api.impl.BaseOpenmrsService;
+import org.openmrs.module.billing.api.Pay1InvoiceService;
+import org.openmrs.module.billing.api.db.Pay1InvoiceDAO;
+import org.openmrs.module.billing.api.model.Bill;
+import org.openmrs.module.billing.api.model.Pay1Invoice;
+import org.openmrs.module.billing.api.model.Pay1InvoiceStatus;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Date;
+import java.util.List;
+
+public class Pay1InvoiceServiceImpl extends BaseOpenmrsService implements Pay1InvoiceService {
+	
+	private final Pay1InvoiceDAO dao;
+	
+	public Pay1InvoiceServiceImpl(Pay1InvoiceDAO dao) {
+		this.dao = dao;
+	}
+	
+	@Override
+	@Transactional
+	public Pay1Invoice savePay1Invoice(Pay1Invoice invoice) {
+		return dao.save(invoice);
+	}
+	
+	@Override
+	@Transactional(readOnly = true)
+	public Pay1Invoice getPay1InvoiceByUuid(String uuid) {
+		return dao.getByUuid(uuid);
+	}
+	
+	@Override
+	@Transactional(readOnly = true)
+	public Pay1Invoice getPay1InvoiceByBill(Bill bill) {
+		return dao.getByBill(bill);
+	}
+	
+	@Override
+	@Transactional(readOnly = true)
+	public Pay1Invoice getPay1InvoiceByInvoiceId(String invoiceId) {
+		return dao.getByInvoiceId(invoiceId);
+	}
+	
+	@Override
+	@Transactional(readOnly = true)
+	public List<Pay1Invoice> getPay1Invoices(Pay1InvoiceStatus status, Date since, int limit) {
+		return dao.getInvoices(status, since, limit);
+	}
+	
+	@Override
+	@Transactional(readOnly = true)
+	public List<Bill> getBillsToSend(Date createdFrom, Date createdBefore, int limit) {
+		return dao.getBillsToSend(createdFrom, createdBefore, limit);
+	}
+}
