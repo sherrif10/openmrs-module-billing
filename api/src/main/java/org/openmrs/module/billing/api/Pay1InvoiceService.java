@@ -1,0 +1,41 @@
+package org.openmrs.module.billing.api;
+
+import org.openmrs.annotation.Authorized;
+import org.openmrs.api.OpenmrsService;
+import org.openmrs.module.billing.api.model.Bill;
+import org.openmrs.module.billing.api.model.Pay1Invoice;
+import org.openmrs.module.billing.api.model.Pay1InvoiceStatus;
+import org.openmrs.module.billing.api.util.PrivilegeConstants;
+
+import java.util.Date;
+import java.util.List;
+
+/**
+ * MediHealth: the bills handed to Pay1One and their payment status.
+ */
+public interface Pay1InvoiceService extends OpenmrsService {
+	
+	@Authorized({ PrivilegeConstants.MANAGE_BILLS })
+	Pay1Invoice savePay1Invoice(Pay1Invoice invoice);
+	
+	@Authorized({ PrivilegeConstants.VIEW_BILLS })
+	Pay1Invoice getPay1InvoiceByUuid(String uuid);
+	
+	@Authorized({ PrivilegeConstants.VIEW_BILLS })
+	Pay1Invoice getPay1InvoiceByBill(Bill bill);
+	
+	@Authorized({ PrivilegeConstants.VIEW_BILLS })
+	Pay1Invoice getPay1InvoiceByInvoiceId(String invoiceId);
+	
+	/**
+	 * Newest first; status and since are optional.
+	 */
+	@Authorized({ PrivilegeConstants.VIEW_BILLS })
+	List<Pay1Invoice> getPay1Invoices(Pay1InvoiceStatus status, Date since, int limit);
+	
+	/**
+	 * PENDING bills created between the two dates that were never handed to Pay1, oldest first.
+	 */
+	@Authorized({ PrivilegeConstants.VIEW_BILLS })
+	List<Bill> getBillsToSend(Date createdFrom, Date createdBefore, int limit);
+}

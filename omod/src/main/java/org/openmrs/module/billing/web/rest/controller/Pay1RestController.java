@@ -5,17 +5,22 @@ import org.openmrs.api.APIAuthenticationException;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.billing.api.BillService;
 import org.openmrs.module.billing.api.BillableServiceService;
+import org.openmrs.module.billing.api.Pay1InvoiceService;
 import org.openmrs.module.billing.api.CashPointService;
 import org.openmrs.module.billing.api.base.PagingInfo;
 import org.openmrs.module.billing.api.model.Bill;
 import org.openmrs.module.billing.api.model.BillableService;
 import org.openmrs.module.billing.api.model.CashPoint;
+import org.openmrs.module.billing.api.model.Pay1Invoice;
+import org.openmrs.module.billing.api.model.Pay1InvoiceStatus;
 import org.openmrs.module.billing.api.search.BillSearch;
 import org.openmrs.module.billing.api.search.BillableServiceSearch;
 import org.openmrs.module.billing.api.search.CashPointSearch;
 import org.openmrs.module.billing.pay1.Pay1BillBuilder;
 import org.openmrs.module.billing.pay1.Pay1Client;
 import org.openmrs.module.billing.pay1.Pay1Mapping;
+import org.openmrs.module.billing.pay1.Pay1Sender;
+import org.openmrs.module.billing.pay1.Pay1Sending;
 import org.openmrs.module.billing.pay1.Pay1Settings;
 import org.openmrs.module.billing.web.rest.controller.base.CashierResourceController;
 import org.openmrs.module.webservices.rest.web.RestConstants;
@@ -29,6 +34,7 @@ import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -47,6 +53,11 @@ import java.util.Map;
  * saving</li>
  * <li>POST /ws/rest/v1/billing/api/pay1/lookup {"reference"} : the status of one Pay1
  * transaction</li>
+ * <li>GET/POST /ws/rest/v1/billing/api/pay1/sending : automatic sending (on/off, from when,
+ * delay)</li>
+ * <li>POST /ws/rest/v1/billing/api/pay1/send {"bill"} : hand one bill to Pay1 now</li>
+ * <li>GET /ws/rest/v1/billing/api/pay1/invoices ?status=&amp;limit= : bills handed to Pay1, newest
+ * first</li>
  * </ul>
  */
 @Controller
@@ -344,7 +355,135 @@ public class Pay1RestController extends BaseRestController {
 		out.put("problems", built.problems);
 		out.put("warnings", built.warnings);
 		out.put("pay1Request", built.body);
+		Pay1Invoice sent = Context.getService(Pay1InvoiceService.class).getPay1InvoiceByBill(bill);
+		out.put("pay1Invoice", sent == null ? null : invoice(sent));
 		return new ResponseEntity<Object>(out, HttpStatus.OK);
+	}
+	
+	/** Automatic sending: on/off, from when (old bills are never sent) and how long a bill waits. */
+	@RequestMapping(value = "/sending", method = RequestMethod.GET)
+	@ResponseBody
+	public ResponseEntity<Object> getSending() {
+		ResponseEntity<Object> denied = checkAccess();
+		if (denied != null) {
+			return denied;
+		}
+		return new ResponseEntity<Object>(describe(Pay1Sending.load()), HttpStatus.OK);
+	}
+	
+	@RequestMapping(value = "/sending", method = RequestMethod.POST)
+	@ResponseBody
+	public ResponseEntity<Object> saveSending(@RequestBody Map<String, Object> body) {
+		ResponseEntity<Object> denied = checkAccess();
+		if (denied != null) {
+			return denied;
+		}
+		Pay1Sending s = Pay1Sending.load();
+		if (body.containsKey("autoSend")) {
+			s.setAutoSend(Boolean.parseBoolean(String.valueOf(body.get("autoSend"))));
+		}
+		if (body.containsKey("sendFrom")) {
+			String from = str(body.get("sendFrom"));
+			if (from != null && from.contains("T")) {
+				from = from.replace('T', ' ');
+			}
+			if (from != null && Pay1Sending.parse(from) == null) {
+				return error(HttpStatus.BAD_REQUEST, "\"Send bills created from\" must look like 2026-12-05 14:30");
+			}
+			s.setSendFrom(from == null ? null : Pay1Sending.parse(from));
+		}
+		if (body.containsKey("delayMinutes")) {
+			try {
+				s.setDelayMinutes(Integer.parseInt(String.valueOf(body.get("delayMinutes")).trim()));
+			}
+			catch (NumberFormatException e) {
+				return error(HttpStatus.BAD_REQUEST, "The waiting time must be a whole number of minutes");
+			}
+		}
+		if (s.isAutoSend() && Pay1Settings.load().problem() != null) {
+			return error(HttpStatus.BAD_REQUEST, "Save working connection settings first: " + Pay1Settings.load().problem());
+		}
+		s.save();
+		return new ResponseEntity<Object>(describe(Pay1Sending.load()), HttpStatus.OK);
+	}
+	
+	/** Hands one bill to Pay1 now (or returns what Pay1 already holds for it). */
+	@RequestMapping(value = "/send", method = RequestMethod.POST)
+	@ResponseBody
+	public ResponseEntity<Object> send(@RequestBody Map<String, Object> body) {
+		ResponseEntity<Object> denied = checkAccess();
+		if (denied != null) {
+			return denied;
+		}
+		Bill bill = Context.getService(BillService.class).getBillByUuid(str(body.get("bill")));
+		if (bill == null) {
+			return error(HttpStatus.NOT_FOUND, "No bill " + body.get("bill"));
+		}
+		return new ResponseEntity<Object>(invoice(new Pay1Sender().send(bill)), HttpStatus.OK);
+	}
+	
+	@RequestMapping(value = "/invoices", method = RequestMethod.GET)
+	@ResponseBody
+	public ResponseEntity<Object> invoices(@RequestParam(value = "status", required = false) String status,
+	        @RequestParam(value = "limit", required = false, defaultValue = "50") int limit) {
+		ResponseEntity<Object> denied = checkAccess();
+		if (denied != null) {
+			return denied;
+		}
+		Pay1InvoiceStatus st = null;
+		if (StringUtils.isNotBlank(status)) {
+			try {
+				st = Pay1InvoiceStatus.valueOf(status.trim().toUpperCase());
+			}
+			catch (IllegalArgumentException e) {
+				return error(HttpStatus.BAD_REQUEST, "Unknown status " + status);
+			}
+		}
+		List<Map<String, Object>> out = new ArrayList<>();
+		for (Pay1Invoice i : Context.getService(Pay1InvoiceService.class).getPay1Invoices(st, null,
+		    Math.max(1, Math.min(limit, 500)))) {
+			out.add(invoice(i));
+		}
+		return new ResponseEntity<Object>(out, HttpStatus.OK);
+	}
+	
+	static Map<String, Object> invoice(Pay1Invoice i) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		Bill b = i.getBill();
+		m.put("uuid", i.getUuid());
+		m.put("invoiceId", i.getInvoiceId());
+		m.put("reference", i.getReference());
+		m.put("status", String.valueOf(i.getStatus()));
+		m.put("amount", i.getAmount());
+		m.put("customerId", i.getCustomerId());
+		m.put("customerPhone", i.getCustomerPhone());
+		m.put("attempts", i.getAttempts());
+		m.put("lastError", i.getLastError());
+		m.put("dateCreated", i.getDateCreated());
+		m.put("dateSent", i.getDateSent());
+		m.put("dateLastChecked", i.getDateLastChecked());
+		m.put("datePaid", i.getDatePaid());
+		m.put("paymentMethod", i.getPaymentMethod());
+		m.put("paymentReference", i.getPaymentReference());
+		m.put("bill", b == null ? null : b.getUuid());
+		m.put("receiptNumber", b == null ? null : b.getReceiptNumber());
+		m.put("billStatus", b == null ? null : String.valueOf(b.getStatus()));
+		m.put("billTotal", b == null ? null : b.getTotal());
+		m.put("patient",
+		    b != null && b.getPatient() != null && b.getPatient().getPersonName() != null
+		            ? b.getPatient().getPersonName().getFullName()
+		            : null);
+		m.put("cashPoint", b != null && b.getCashPoint() != null ? b.getCashPoint().getName() : null);
+		return m;
+	}
+	
+	private static Map<String, Object> describe(Pay1Sending s) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("autoSend", s.isAutoSend());
+		m.put("sendFrom",
+		    s.getSendFrom() == null ? null : new SimpleDateFormat(Pay1Sending.DATE_FORMAT).format(s.getSendFrom()));
+		m.put("delayMinutes", s.getDelayMinutes());
+		return m;
 	}
 	
 	private static Map<String, String> strings(Map<String, Object> in) {
