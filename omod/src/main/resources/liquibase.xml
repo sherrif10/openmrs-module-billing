@@ -1166,7 +1166,7 @@
             <column name="name" value="Pay1"/>
             <column name="description" value="MediHealth: the patient pays from their own Pay1 account; the bill is sent to Pay1One"/>
             <column name="creator" valueNumeric="1"/>
-            <column name="date_created" valueComputed="CURRENT_TIMESTAMP"/>
+            <column name="date_created" valueDate="2026-12-06T00:00:00"/>
             <column name="retired" valueBoolean="false"/>
             <column name="sort_order" valueNumeric="4"/>
             <column name="uuid" value="4f1c9d2e-7a3b-4e5f-9c1d-2b3a4c5d6e01"/>
