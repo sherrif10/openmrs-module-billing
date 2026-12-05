@@ -60,16 +60,24 @@ public class Pay1InvoiceDAOImpl implements Pay1InvoiceDAO {
 		return q.setMaxResults(limit).list();
 	}
 	
-	/** PENDING bills created in the window that were never handed to Pay1, oldest first. */
+	/**
+	 * PENDING bills created in the window that were never handed to Pay1, oldest first, made during a
+	 * visit whose payment method (visit attribute) is the given billing payment mode.
+	 */
 	@Override
-	public List<Bill> getBillsToSend(Date createdFrom, Date createdBefore, int limit) {
+	public List<Bill> getBillsToSend(Date createdFrom, Date createdBefore, String visitAttributeType, String paymentModeUuid,
+	        int limit) {
 		return sessionFactory.getCurrentSession()
 		        .createQuery("from Bill b where b.voided = false and b.status = :pending and b.dateCreated >= :from"
 		                + " and b.dateCreated <= :before and not exists (from Pay1Invoice p where p.bill = b)"
-		                + " order by b.dateCreated",
+		                + " and exists (select v.id from Visit v join v.attributes a where v.patient = b.patient"
+		                + " and v.voided = false and a.voided = false and a.attributeType.uuid = :type"
+		                + " and a.valueReference = :mode and v.startDatetime <= b.dateCreated"
+		                + " and (v.stopDatetime is null or v.stopDatetime >= b.dateCreated))" + " order by b.dateCreated",
 		            Bill.class)
 		        .setParameter("pending", BillStatus.PENDING).setParameter("from", createdFrom)
-		        .setParameter("before", createdBefore).setMaxResults(limit).list();
+		        .setParameter("before", createdBefore).setParameter("type", visitAttributeType)
+		        .setParameter("mode", paymentModeUuid).setMaxResults(limit).list();
 	}
 	
 	private Pay1Invoice one(String hql, Object value) {

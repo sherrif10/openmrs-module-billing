@@ -19,5 +19,6 @@ public interface Pay1InvoiceDAO {
 	
 	List<Pay1Invoice> getInvoices(Pay1InvoiceStatus status, Date since, int limit);
 	
-	List<Bill> getBillsToSend(Date createdFrom, Date createdBefore, int limit);
+	List<Bill> getBillsToSend(Date createdFrom, Date createdBefore, String visitAttributeType, String paymentModeUuid,
+	        int limit);
 }

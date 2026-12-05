@@ -21,6 +21,8 @@ import org.openmrs.module.billing.pay1.Pay1Client;
 import org.openmrs.module.billing.pay1.Pay1Mapping;
 import org.openmrs.module.billing.pay1.Pay1Sender;
 import org.openmrs.module.billing.pay1.Pay1Sending;
+import org.openmrs.module.billing.pay1.Pay1Visits;
+import org.openmrs.module.billing.api.model.PaymentMode;
 import org.openmrs.module.billing.pay1.Pay1Settings;
 import org.openmrs.module.billing.web.rest.controller.base.CashierResourceController;
 import org.openmrs.module.webservices.rest.web.RestConstants;
@@ -355,6 +357,9 @@ public class Pay1RestController extends BaseRestController {
 		out.put("problems", built.problems);
 		out.put("warnings", built.warnings);
 		out.put("pay1Request", built.body);
+		PaymentMode visitMode = Pay1Visits.paymentModeOf(bill);
+		out.put("visitPaymentMethod", visitMode == null ? null : visitMode.getName());
+		out.put("pay1Visit", visitMode != null && Pay1Visits.PAY1_PAYMENT_MODE_UUID.equals(visitMode.getUuid()));
 		Pay1Invoice sent = Context.getService(Pay1InvoiceService.class).getPay1InvoiceByBill(bill);
 		out.put("pay1Invoice", sent == null ? null : invoice(sent));
 		return new ResponseEntity<Object>(out, HttpStatus.OK);
@@ -474,6 +479,8 @@ public class Pay1RestController extends BaseRestController {
 		            ? b.getPatient().getPersonName().getFullName()
 		            : null);
 		m.put("cashPoint", b != null && b.getCashPoint() != null ? b.getCashPoint().getName() : null);
+		PaymentMode mode = b == null ? null : Pay1Visits.paymentModeOf(b);
+		m.put("visitPaymentMethod", mode == null ? null : mode.getName());
 		return m;
 	}
 	

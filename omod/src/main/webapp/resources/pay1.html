@@ -117,7 +117,7 @@
 
     <div class="card" id="sendCard">
       <h2>Sending bills to Pay1</h2>
-      <p class="hint">When this is on, every new PENDING bill is sent to Pay1 by itself (checked every minute), so the patient can pay it from their Pay1 account. Only bills created from the time below are sent; older bills never are. The amount sent is the bill amount; the patient pays Pay1's transaction fee.</p>
+      <p class="hint">When this is on, every new PENDING bill of a visit whose payment method is <b>Pay1</b> (chosen when the visit is started) is sent to Pay1 by itself (checked every minute), so the patient can pay it from their Pay1 account. Bills of cash, exempted or other visits are never sent. Only bills created from the time below are sent; older bills never are. The amount sent is the bill amount; the patient pays Pay1's transaction fee.</p>
       <div class="grid">
         <div><label class="check"><input type="checkbox" id="autoSend"> Send new bills to Pay1 automatically</label></div>
         <div><label for="sendFrom">Send bills created from</label><input id="sendFrom" type="datetime-local"></div>
@@ -384,6 +384,7 @@
       if (p.problems.length) html += '<ul class="issues bad">' + p.problems.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
       if (p.warnings.length) html += '<ul class="issues warn">' + p.warnings.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
       html += '<table>' + [
+        ['Visit payment method', p.pay1Visit ? '<span class="pill COMPLETED">Pay1</span>' : esc(p.visitPaymentMethod || 'not chosen') + ' <span class="small">(not Pay1: automatic sending skips this bill)</span>'],
         ['Invoice ID', esc(r.invoiceID)], ['Customer', esc(meta.customerName) + ' · ID ' + esc(r.customerID)],
         ['Phone', esc(meta.customerPhone || '–')], ['Terminal ID', esc(r.terminalID || '–')],
         ['Biller ID', esc(r.billerID || '–')], ['Channel', esc(r.channelName)], ['Narrative', esc(r.narrative)],
