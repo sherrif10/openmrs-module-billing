@@ -59,7 +59,8 @@ public class Pay1SyncTask extends AbstractTask {
 			if (invoice == null) {
 				invoice = service.getPay1InvoiceByReference(ref);
 			}
-			if (invoice != null && invoice.getStatus() == Pay1InvoiceStatus.PENDING) {
+			if (invoice != null && (invoice.getStatus() == Pay1InvoiceStatus.PENDING
+			        || invoice.getStatus() == Pay1InvoiceStatus.EXPIRED)) {
 				safely(checker, invoice);
 			}
 		}

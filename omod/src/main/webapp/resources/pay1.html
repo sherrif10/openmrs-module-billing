@@ -41,6 +41,7 @@
   .pill { display:inline-block; padding:2px 10px; border-radius:12px; font-size:12px; font-weight:600; }
   .pill.PENDING { background:var(--wait-bg); color:var(--wait); } .pill.COMPLETED { background:var(--ok-bg); color:var(--ok); }
   .pill.FAILED, .pill.REVERSED { background:var(--bad-bg); color:var(--bad); }
+  .pill.EXPIRED { background:#e8e8e8; color:#525252; }
   .check { display:flex; align-items:center; gap:8px; font-size:14px; } .check input { width:auto; }
   .pill.REVERSED { background:var(--bad-bg); color:var(--bad); }
   .hidden { display:none; }
@@ -122,13 +123,14 @@
         <div><label class="check"><input type="checkbox" id="autoSend"> Send new bills to Pay1 automatically</label></div>
         <div><label for="sendFrom">Send bills created from</label><input id="sendFrom" type="datetime-local"></div>
         <div><label for="delayMinutes">Wait before sending (minutes; time to correct a bill)</label><input id="delayMinutes" type="number" min="0" max="120"></div>
+        <div><label for="expiryDays">Unpaid bills expire after (days; Pay1 cannot cancel a bill)</label><input id="expiryDays" type="number" min="1" max="365"></div>
         <div style="grid-column:1/-1"><label for="callbackUrl">Pay1 callback address (give it to Pay1; they call it when a patient pays. MediHealth also checks every minute by itself)</label><input id="callbackUrl" spellcheck="false" placeholder="https://…/medihealth/ws/rest/v1/billing/api/pay1/callback"></div>
       </div>
       <div class="row"><button id="saveSendBtn">Save sending settings</button></div>
       <div id="sendMsg" class="msg"></div>
       <h3 style="margin-top:22px">Bills sent to Pay1</h3>
       <div class="row">
-        <select id="invStatus" style="max-width:220px"><option value="">All</option><option>PENDING</option><option>COMPLETED</option><option>FAILED</option><option>REVERSED</option></select>
+        <select id="invStatus" style="max-width:220px"><option value="">All</option><option>PENDING</option><option>COMPLETED</option><option>FAILED</option><option>REVERSED</option><option>EXPIRED</option></select>
         <button id="invBtn" class="secondary">Refresh</button>
       </div>
       <div id="invMsg" class="msg"></div>
@@ -291,10 +293,11 @@
           return '<tr><td>' + esc(t.label) + '</td><td class="num">' + (t.services == null ? '<span class="small">stock items</span>' : esc(t.services)) +
             '</td><td><input data-type="' + esc(t.key) + '" list="pay1Depts" value="' + esc(t.pay1Department || '') + '" placeholder="not mapped"></td></tr>';
         }).join('') + '</tbody>';
-      $('phcTable').innerHTML = '<thead><tr><th>PHC</th><th>Cash points</th><th>Pay1 terminal ID</th></tr></thead><tbody>' +
+      $('phcTable').innerHTML = '<thead><tr><th>PHC</th><th>Cash points</th><th>Pay1 Biller ID (from Pay1, one per facility)</th><th>Pay1 terminal ID (optional)</th></tr></thead><tbody>' +
         m.phcs.map(function (p) {
           return '<tr><td>' + esc(p.name) + '</td><td class="small">' + esc(p.cashPoints.join(', ')) +
-            '</td><td><input data-phc="' + esc(p.uuid) + '" value="' + esc(p.terminalId || '') + '" placeholder="not set"></td></tr>';
+            '</td><td><input data-biller="' + esc(p.uuid) + '" value="' + esc(p.billerId || '') + '" placeholder="general Biller ID"></td>' +
+            '<td><input data-phc="' + esc(p.uuid) + '" value="' + esc(p.terminalId || '') + '" placeholder="not set"></td></tr>';
         }).join('') + '</tbody>';
       $('defaultDepartment').value = m.defaultDepartment || '';
       $('channelName').value = m.channelName || '';
@@ -302,11 +305,12 @@
     }).catch(function (e) { fail(e, $('mapMsg')); });
   }
   $('saveMapBtn').onclick = function () {
-    var departments = {}, terminals = {};
+    var departments = {}, terminals = {}, billers = {};
+    document.querySelectorAll('input[data-biller]').forEach(function (i) { if (i.value.trim()) billers[i.getAttribute('data-biller')] = i.value.trim(); });
     document.querySelectorAll('input[data-type]').forEach(function (i) { if (i.value.trim()) departments[i.getAttribute('data-type')] = i.value.trim(); });
     document.querySelectorAll('input[data-phc]').forEach(function (i) { if (i.value.trim()) terminals[i.getAttribute('data-phc')] = i.value.trim(); });
     $('saveMapBtn').disabled = true; $('saveMapMsg').textContent = '';
-    call('POST', '/mapping', { departments: departments, terminals: terminals, defaultDepartment: $('defaultDepartment').value, channelName: $('channelName').value })
+    call('POST', '/mapping', { departments: departments, terminals: terminals, billers: billers, defaultDepartment: $('defaultDepartment').value, channelName: $('channelName').value })
       .then(function () { $('saveMapMsg').className = 'msg ok'; $('saveMapMsg').textContent = 'Saved.'; loadMapping(); })
       .catch(function (e) { fail(e, $('saveMapMsg')); })
       .then(function () { $('saveMapBtn').disabled = false; });
@@ -334,12 +338,13 @@
     call('GET', '/sending').then(function (s) {
       $('autoSend').checked = !!s.autoSend; $('delayMinutes').value = s.delayMinutes;
       $('sendFrom').value = s.sendFrom ? s.sendFrom.replace(' ', 'T') : '';
+      $('expiryDays').value = s.expiryDays || 7;
       $('callbackUrl').value = s.callbackUrl || (location.origin + '/medihealth/ws/rest/v1/billing/api/pay1/callback');
     }).catch(function (e) { fail(e, $('sendMsg')); });
   }
   $('saveSendBtn').onclick = function () {
     $('saveSendBtn').disabled = true; $('sendMsg').textContent = '';
-    call('POST', '/sending', { autoSend: $('autoSend').checked, sendFrom: $('sendFrom').value || null, delayMinutes: $('delayMinutes').value, callbackUrl: $('callbackUrl').value || null })
+    call('POST', '/sending', { autoSend: $('autoSend').checked, sendFrom: $('sendFrom').value || null, delayMinutes: $('delayMinutes').value, expiryDays: $('expiryDays').value, callbackUrl: $('callbackUrl').value || null })
       .then(function (s) {
         $('sendFrom').value = s.sendFrom ? s.sendFrom.replace(' ', 'T') : '';
         $('sendMsg').className = 'msg ok';

@@ -45,17 +45,22 @@ public class Pay1InvoiceDAOImpl implements Pay1InvoiceDAO {
 		return one("from Pay1Invoice where reference = :v and voided = false", reference);
 	}
 	
-	/** PENDING invoices not checked since the given time (never checked first), oldest check first. */
+	/**
+	 * PENDING invoices not checked since the given time, plus EXPIRED ones not checked for a day (a
+	 * late payment must still be noticed); never-checked first.
+	 */
 	@Override
 	public List<Pay1Invoice> getInvoicesToCheck(Date checkedBefore, int limit) {
+		Date dayAgo = new Date(System.currentTimeMillis() - 24L * 3600 * 1000);
 		return sessionFactory.getCurrentSession()
 		        .createQuery(
-		            "from Pay1Invoice where voided = false and status = :pending"
-		                    + " and (dateLastChecked is null or dateLastChecked < :before)"
+		            "from Pay1Invoice where voided = false and ((status = :pending"
+		                    + " and (dateLastChecked is null or dateLastChecked < :before))"
+		                    + " or (status = :expired and (dateLastChecked is null or dateLastChecked < :dayAgo)))"
 		                    + " order by case when dateLastChecked is null then 0 else 1 end, dateLastChecked",
 		            Pay1Invoice.class)
-		        .setParameter("pending", Pay1InvoiceStatus.PENDING).setParameter("before", checkedBefore)
-		        .setMaxResults(limit).list();
+		        .setParameter("pending", Pay1InvoiceStatus.PENDING).setParameter("expired", Pay1InvoiceStatus.EXPIRED)
+		        .setParameter("before", checkedBefore).setParameter("dayAgo", dayAgo).setMaxResults(limit).list();
 	}
 	
 	@Override
