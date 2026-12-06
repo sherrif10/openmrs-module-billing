@@ -21,9 +21,12 @@ import org.openmrs.api.APIException;
 // @formatter:off
 /**
  * Base class for instance type models.
- * @param <TAttributeType> The attribute type class.
+ * @param <TAttributeType> The attribute type class. Its first bound is a plain class
+ * (OpenmrsObject) so that core's RequiredDataAdvice can tell that {@code attributeTypes} is a
+ * collection of OpenMRS objects (with only the generic bound, saving a payment mode or a bill
+ * with payments fails with "Don't know how to handle: ParameterizedTypeImpl").
  */
-public abstract class BaseInstanceCustomizableType<TAttributeType extends IInstanceAttributeType<?>>
+public abstract class BaseInstanceCustomizableType<TAttributeType extends org.openmrs.OpenmrsObject & IInstanceAttributeType<?>>
         extends BaseSerializableOpenmrsMetadata implements IInstanceType<TAttributeType> {
 // @formatter:on
 	private static final long serialVersionUID = 0L;
