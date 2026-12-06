@@ -7,6 +7,7 @@ import org.openmrs.module.billing.api.model.Bill;
 import org.openmrs.module.billing.api.model.BillStatus;
 import org.openmrs.module.billing.api.model.Pay1Invoice;
 import org.openmrs.module.billing.api.model.Pay1InvoiceStatus;
+import org.openmrs.module.billing.api.model.Payment;
 
 import java.util.Date;
 import java.util.List;
@@ -107,5 +108,27 @@ public class Pay1InvoiceDAOImpl implements Pay1InvoiceDAO {
 		List<Pay1Invoice> found = sessionFactory.getCurrentSession().createQuery(hql, Pay1Invoice.class)
 		        .setParameter("v", value).setMaxResults(1).list();
 		return found.isEmpty() ? null : found.get(0);
+	}
+	
+	/** Bills sent to Pay1 (or paid on Pay1) in [from, to), oldest first. */
+	@Override
+	public List<Pay1Invoice> getInvoicesInPeriod(Date from, Date to, int limit) {
+		return sessionFactory.getCurrentSession()
+		        .createQuery("from Pay1Invoice where voided = false and ((dateSent >= :from and dateSent < :to)"
+		                + " or (dateSent is null and dateCreated >= :from and dateCreated < :to)"
+		                + " or (datePaid >= :from and datePaid < :to)) order by dateCreated",
+		            Pay1Invoice.class)
+		        .setParameter("from", from).setParameter("to", to).setMaxResults(limit).list();
+	}
+	
+	/** Payments of one payment mode recorded in [from, to), oldest first. */
+	@Override
+	public List<Payment> getPaymentsByMode(String paymentModeUuid, Date from, Date to, int limit) {
+		return sessionFactory.getCurrentSession()
+		        .createQuery("select p from Payment p where p.voided = false and p.instanceType.uuid = :mode"
+		                + " and p.dateCreated >= :from and p.dateCreated < :to order by p.dateCreated",
+		            Payment.class)
+		        .setParameter("mode", paymentModeUuid).setParameter("from", from).setParameter("to", to).setMaxResults(limit)
+		        .list();
 	}
 }

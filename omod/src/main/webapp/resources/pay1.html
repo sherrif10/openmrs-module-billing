@@ -58,6 +58,19 @@
   .scroll { overflow-x:auto; }
   pre { background:#f2f4f8; padding:12px; font-size:12px; overflow-x:auto; white-space:pre-wrap; word-break:break-all; }
   details summary { cursor:pointer; color:var(--brand); margin-top:14px; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-top:14px; }
+  .tile { border:1px solid var(--line); padding:12px 14px; background:#fafafa; }
+  .tile .k { font-size:12px; color:var(--muted); } .tile .v { font-size:20px; font-weight:600; margin-top:4px; font-variant-numeric:tabular-nums; }
+  .tile .s { font-size:12px; color:var(--muted); margin-top:2px; }
+  .tile.bad { border-color:var(--bad); background:var(--bad-bg); } .tile.bad .v { color:var(--bad); }
+  .tile.ok .v { color:var(--ok); }
+  select { padding:10px 12px; border:none; border-bottom:1px solid #8d8d8d; background:#f4f4f4; font:inherit; width:100%; }
+  tr.flag td { background:var(--bad-bg); }
+  @media print {
+    header, #app, #denied, #reconCard .row, #reconCard .grid, #reconMsg { display:none !important; }
+    body { background:#fff; } main { max-width:none; padding:0; } .card { border:none; padding:0; }
+    #reconAll { display:block !important; } details > summary { display:none; }
+  }
 </style>
 </head>
 <body>
@@ -165,6 +178,25 @@
       <table id="lookup" class="hidden"></table>
     </div>
   </div>
+
+  <div class="card hidden" id="reconCard">
+    <h2>Pay1 reconciliation</h2>
+    <p class="hint">Compares what <b>Pay1 says was paid</b> with the <b>Pay1 payments on MediHealth bills</b>, per PHC (Biller ID), and lists every bill that does not match. Use it each day to match the money Pay1 settles. Days run midnight to midnight, <span id="reconZone">Lagos time</span>. Patients pay Pay1's fee, so Pay1 should settle the full amounts below.</p>
+    <div class="grid">
+      <div><label for="reconFrom">From</label><input id="reconFrom" type="date"></div>
+      <div><label for="reconTo">To (included)</label><input id="reconTo" type="date"></div>
+      <div id="reconPhcBox"><label for="reconPhc">PHC</label><select id="reconPhc"><option value="">All PHCs</option></select></div>
+    </div>
+    <div class="row">
+      <button id="reconBtn">Show</button>
+      <button id="reconToday" class="secondary">Today</button>
+      <button id="reconYesterday" class="secondary">Yesterday</button>
+      <a id="reconCsv" href="#"><button class="secondary" type="button">Download for Excel (CSV)</button></a>
+      <button id="reconPrint" class="secondary">Print</button>
+    </div>
+    <div id="reconMsg" class="msg"></div>
+    <div id="reconOut"></div>
+  </div>
 </main>
 <script>
 (function () {
@@ -221,10 +253,18 @@
     $('app').classList.remove('hidden');
     fill(s);
     loadMapping();
+    loadRecon().catch(function () {});
   }).catch(function (e) {
     if (e && e.login) return fail(e);
-    $('denied').classList.remove('hidden');
-    $('denied').innerHTML = '<h2>No access</h2><p class="hint">' + esc(e.message) + '</p>';
+    // not an administrator: staff with "View Cashier Bills" still get their PHC's reconciliation
+    document.title = 'Pay1 reconciliation';
+    document.querySelector('header h1').textContent = 'Pay1 reconciliation';
+    loadRecon().catch(function () {
+      document.title = 'Pay1 connection';
+      $('reconCard').classList.add('hidden');
+      $('denied').classList.remove('hidden');
+      $('denied').innerHTML = '<h2>No access</h2><p class="hint">' + esc(e.message) + '</p>';
+    });
   });
 
   $('testBtn').onclick = function () {
@@ -301,6 +341,9 @@
           return '<tr><td>' + esc(t.label) + '</td><td class="num">' + (t.services == null ? '<span class="small">stock items</span>' : esc(t.services)) +
             '</td><td><input data-type="' + esc(t.key) + '" list="pay1Depts" value="' + esc(t.pay1Department || '') + '" placeholder="not mapped"></td></tr>';
         }).join('') + '</tbody>';
+      var reconSel = $('reconPhc'), reconKeep = reconSel.value;
+      reconSel.innerHTML = '<option value="">All PHCs</option>' + m.phcs.map(function (p) { return '<option value="' + esc(p.uuid) + '">' + esc(p.name) + '</option>'; }).join('');
+      reconSel.value = reconKeep;
       $('phcTable').innerHTML = '<thead><tr><th>PHC</th><th>Cash points</th><th>Pay1 Biller ID (from Pay1, one per facility)</th><th>Pay1 terminal ID (optional)</th></tr></thead><tbody>' +
         m.phcs.map(function (p) {
           return '<tr><td>' + esc(p.name) + '</td><td class="small">' + esc(p.cashPoints.join(', ')) +
@@ -411,6 +454,79 @@
       return i;
     }).catch(function (e) { fail(e, msgEl); });
   }
+  // ---- step 5: reconciliation ----
+  var reconZone = 'Africa/Lagos';
+  function dayIn(offset) {
+    var d = new Date(Date.now() + offset * 86400000);
+    try { return new Intl.DateTimeFormat('en-CA', { timeZone: reconZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d); }
+    catch (e) { return d.toISOString().slice(0, 10); }
+  }
+  function reconQuery(csv) {
+    return '/reconciliation?from=' + encodeURIComponent($('reconFrom').value) + '&to=' + encodeURIComponent($('reconTo').value) +
+      ($('reconPhc').value ? '&location=' + encodeURIComponent($('reconPhc').value) : '') + (csv ? '&format=csv' : '');
+  }
+  var CHECKS = { PAID_NOT_RECORDED: 'Paid on Pay1, not on the bill', RECORDED_NOT_PAID: 'On the bill, not paid on Pay1',
+    AMOUNT_DIFFERS: 'Amounts differ', BILL_CHANGED: 'Bill changed after sending', PROBLEM: 'Problem', NOT_FROM_PAY1: '"Pay1" typed in at the cashier' };
+  function tile(k, v, sub, cls) { return '<div class="tile ' + (cls || '') + '"><div class="k">' + esc(k) + '</div><div class="v">' + v + '</div><div class="s">' + esc(sub || '') + '</div></div>'; }
+  function reconRows(list) {
+    return '<div class="scroll"><table class="list" style="cursor:default"><thead><tr><th>Bill</th><th>Patient</th><th>PHC</th><th>Pay1 status</th><th class="num">Amount</th><th class="num">On the bill</th><th>Paid on Pay1</th><th>Check</th></tr></thead><tbody>' +
+      list.map(function (r) {
+        var bad = r.check !== 'OK';
+        return '<tr class="' + (bad ? 'flag' : '') + '" data-check="' + esc(r.check) + '"><td>' + esc(r.receiptNumber) + '<div class="small">' + esc(r.invoiceId || '') + '</div></td><td>' + esc(r.patient) +
+          '<div class="small">' + esc([r.patientId, r.phone].filter(Boolean).join(' · ')) + '</div></td><td>' + esc(r.phc) + '<div class="small">' + esc(r.billerId ? 'Biller ' + r.billerId : '') + '</div></td><td><span class="pill ' + esc(r.status) + '">' + esc(r.status) + '</span></td><td class="num">' + money(r.amount) +
+          '</td><td class="num">' + (r.recorded == null ? '–' : money(r.recorded)) + '</td><td>' + esc(r.datePaid || '') + '<div class="small">' + esc([r.paymentMethod, r.paymentReference].filter(Boolean).join(' · ')) + '</div></td><td>' +
+          (bad ? '<b style="color:var(--bad)">' + esc(CHECKS[r.check] || r.check) + '</b><div class="small">' + esc(r.details || '') + '</div>' : '<span style="color:var(--ok)">✓ matches</span>') + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+  function loadRecon() {
+    var out = $('reconOut');
+    $('reconMsg').className = 'msg'; $('reconMsg').textContent = 'Loading…';
+    $('reconCsv').href = api + reconQuery(true);
+    return call('GET', reconQuery(false)).then(function (r) {
+      $('reconCard').classList.remove('hidden');
+      $('reconMsg').textContent = '';
+      reconZone = r.timeZone || reconZone;
+      $('reconZone').textContent = (r.timeZone || 'Africa/Lagos').replace('Africa/', '') + ' time';
+      if (r.limitedToLoginLocation) { $('reconPhcBox').innerHTML = '<label>PHC</label><div style="padding:10px 0"><b>' + esc(r.scope) + '</b> <span class="small">(the PHC you logged in at)</span></div>'; }
+      var s = r.summary, diff = Number(s.difference), period = r.from === r.to ? r.from : r.from + ' to ' + r.to;
+      var html = '<h3>' + esc(period) + ' · ' + esc(r.scope || 'All PHCs') + '</h3>';
+      html += '<div class="card status ' + (s.problems ? 'bad' : 'ok') + '" style="margin:8px 0 0"><div class="dot"></div><div><b>' +
+        (s.problems ? s.problems + ' bill' + (s.problems === 1 ? '' : 's') + ' to check' : 'Everything matches') + '</b><span>' +
+        (s.problems ? 'See "Bills to check" below.' : 'Every Pay1 bill agrees with the MediHealth bill.') + '</span></div></div>';
+      html += '<div class="tiles" id="reconTiles">' +
+        tile('Paid on Pay1 (NGN)', money(s.paidAmount), s.paidCount + ' bill' + (s.paidCount === 1 ? '' : 's') + ' · Pay1 should settle this', 'ok') +
+        tile('On MediHealth bills (NGN)', money(s.recordedAmount), s.recordedCount + ' Pay1 payment' + (s.recordedCount === 1 ? '' : 's')) +
+        tile('Difference (NGN)', money(diff), diff === 0 ? 'none' : 'Pay1 minus MediHealth', diff === 0 ? 'ok' : 'bad') +
+        tile('Sent to Pay1 (NGN)', money(s.sentAmount), s.sentCount + ' bill' + (s.sentCount === 1 ? '' : 's') + ' sent in the period') +
+        tile('Still waiting (NGN)', money(s.pendingAmount), (s.statusCounts.PENDING || 0) + ' not paid yet') +
+        '</div>';
+      if (r.byPhc.length) {
+        html += '<h3>Per PHC</h3><div class="scroll"><table class="list" style="cursor:default"><thead><tr><th>PHC</th><th>Biller ID</th><th class="num">Sent</th><th class="num">Paid on Pay1</th><th class="num">On MediHealth bills</th><th class="num">To check</th></tr></thead><tbody>' +
+          r.byPhc.map(function (p) {
+            return '<tr><td>' + esc(p.phc) + '</td><td>' + esc(p.billerId || '–') + '</td><td class="num">' + p.sentCount + ' · ' + money(p.sentAmount) + '</td><td class="num">' + p.paidCount + ' · ' + money(p.paidAmount) +
+              '</td><td class="num">' + p.recordedCount + ' · ' + money(p.recordedAmount) + '</td><td class="num">' + (p.problems ? '<b style="color:var(--bad)">' + p.problems + '</b>' : '0') + '</td></tr>';
+          }).join('') + '</tbody></table></div>';
+      }
+      if (r.byMethod.length) {
+        html += '<h3>Paid with</h3><div class="scroll"><table class="list" style="cursor:default"><thead><tr><th>Method</th><th class="num">Bills</th><th class="num">NGN</th></tr></thead><tbody>' +
+          r.byMethod.map(function (m) { return '<tr><td>' + esc(m.method) + '</td><td class="num">' + m.count + '</td><td class="num">' + money(m.amount) + '</td></tr>'; }).join('') + '</tbody></table></div>';
+      }
+      var flagged = r.rows.filter(function (x) { return x.check !== 'OK'; });
+      if (flagged.length) html += '<h3 style="color:var(--bad)">Bills to check (' + flagged.length + ')</h3><div id="reconFlagged">' + reconRows(flagged) + '</div>';
+      html += r.rows.length ? '<details id="reconAll"><summary>All Pay1 bills in the period (' + r.rows.length + ')</summary>' + reconRows(r.rows) + '</details>' : '<p class="small">No Pay1 bills in this period.</p>';
+      if (r.truncated) html += '<p class="msg bad">Only the first 5,000 bills are shown: choose a shorter period.</p>';
+      out.innerHTML = html;
+      return r;
+    }).catch(function (e) { fail(e, $('reconMsg')); throw e; });
+  }
+  $('reconFrom').value = $('reconTo').value = dayIn(0);
+  $('reconBtn').onclick = function () { loadRecon().catch(function () {}); };
+  $('reconToday').onclick = function () { $('reconFrom').value = $('reconTo').value = dayIn(0); loadRecon().catch(function () {}); };
+  $('reconYesterday').onclick = function () { $('reconFrom').value = $('reconTo').value = dayIn(-1); loadRecon().catch(function () {}); };
+  $('reconPhc').onchange = function () { loadRecon().catch(function () {}); };
+  $('reconPrint').onclick = function () { window.print(); };
+  ['reconFrom', 'reconTo'].forEach(function (id) { $(id).onchange = function () { $('reconCsv').href = api + reconQuery(true); }; });
+
   $('invBtn').onclick = loadInvoices; $('invStatus').onchange = loadInvoices;
   loadSending(); loadInvoices();
 
