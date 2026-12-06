@@ -96,8 +96,10 @@ public class Pay1Checker {
 			        + invoice.getAmount().toPlainString() + ": not marked paid, check it");
 			return service.savePay1Invoice(invoice);
 		}
+		if (invoice.getStatus() != Pay1InvoiceStatus.COMPLETED || invoice.getDatePaid() == null) {
+			invoice.setDatePaid(new Date()); // a re-check of a paid bill keeps the day it was paid
+		}
 		invoice.setStatus(Pay1InvoiceStatus.COMPLETED);
-		invoice.setDatePaid(new Date());
 		invoice.setLastError(null);
 		if (Boolean.TRUE.equals(bill.getVoided())) {
 			invoice.setLastError("Paid on Pay1 after the bill was voided in MediHealth: settle or refund by hand");
