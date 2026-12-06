@@ -80,15 +80,18 @@ public class Pay1BillBuilder {
 		Patient patient = bill.getPatient();
 		Location phc = bill.getCashPoint() != null ? bill.getCashPoint().getLocation() : null;
 		String terminal = mapping.terminalFor(phc);
+		String billerId = StringUtils.defaultIfBlank(mapping.billerFor(phc), settings.getBillerId());
 		String customerId = medihealthId(patient);
 		
-		if (StringUtils.isBlank(settings.getBillerId())) {
-			b.problems.add("The Pay1 Biller ID is not set (Connection settings)");
+		if (StringUtils.isBlank(billerId)) {
+			b.problems.add("No Pay1 Biller ID for " + (phc != null ? phc.getName() : "this PHC")
+			        + " (set the facility's Biller ID, or the general one in Connection settings)");
 		}
 		if (bill.getCashPoint() == null) {
 			b.problems.add("The bill has no cash point, so its PHC is unknown");
 		} else if (terminal == null) {
-			b.problems.add("No Pay1 terminal ID for " + (phc != null ? phc.getName() : bill.getCashPoint().getName()));
+			b.warnings.add("No Pay1 terminal ID for " + (phc != null ? phc.getName() : bill.getCashPoint().getName())
+			        + " (optional for Pay1; sent without one)");
 		}
 		if (customerId == null) {
 			b.warnings.add("The patient has no MediHealth ID; the patient's system ID is sent instead");
@@ -147,7 +150,7 @@ public class Pay1BillBuilder {
 			b.warnings.add("No telephone number for the patient or the next of kin");
 		}
 		
-		b.body.put("billerID", settings.getBillerId());
+		b.body.put("billerID", billerId);
 		b.body.put("paymentType", "INVOICE");
 		b.body.put("callbackUrl", StringUtils.defaultString(Pay1Sending.callbackUrl()));
 		b.body.put("customerID", customerId);
@@ -218,13 +221,13 @@ public class Pay1BillBuilder {
 		return "";
 	}
 	
+	/** Naira with two decimals, as Pay1 expects (e.g. "52.50"). */
 	static String plain(BigDecimal v) {
-		return v.stripTrailingZeros().toPlainString();
+		return v.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString();
 	}
 	
-	/** Whole amounts as integers (Pay1's examples use 100, not 100.00). */
+	/** Naira with two decimals, as Pay1 expects (JSON number 52.50). */
 	static Object number(BigDecimal v) {
-		BigDecimal s = v.stripTrailingZeros();
-		return s.scale() <= 0 ? (Object) s.longValueExact() : s;
+		return v.setScale(2, java.math.RoundingMode.HALF_UP);
 	}
 }

@@ -39,12 +39,26 @@ public class Pay1Checker {
 			return invoice;
 		}
 		Pay1InvoiceService service = Context.getService(Pay1InvoiceService.class);
+		boolean expired = invoice.getStatus() == Pay1InvoiceStatus.EXPIRED;
+		Bill bill = invoice.getBill();
+		if (!expired && Boolean.TRUE.equals(bill.getVoided())) {
+			invoice.setStatus(Pay1InvoiceStatus.EXPIRED);
+			invoice.setDateLastChecked(new Date());
+			invoice.setLastError(
+			    "The bill was voided in MediHealth: no longer payable (Pay1 cannot cancel it; a late payment will be flagged)");
+			return service.savePay1Invoice(invoice);
+		}
 		Map<String, Object> req = new LinkedHashMap<>();
 		req.put("paymentType", "INVOICE");
 		req.put("reference", invoice.getInvoiceId());
 		Pay1Client.Result result = new Pay1Client(Pay1Settings.load()).post(VALIDATE_PATH, req);
 		invoice.setDateLastChecked(new Date());
 		if (!result.ok()) {
+			if (StringUtils.containsIgnoreCase(result.pay1Message(), "expired")) {
+				invoice.setStatus(Pay1InvoiceStatus.EXPIRED);
+				invoice.setLastError("Pay1 says the bill has expired (\"" + result.pay1Message() + "\")");
+				return service.savePay1Invoice(invoice);
+			}
 			// Pay1 unreachable or refused: keep the status, show why, try again next time
 			invoice.setLastError("Could not check with Pay1: " + result.error);
 			return service.savePay1Invoice(invoice);
@@ -55,7 +69,16 @@ public class Pay1Checker {
 			invoice.setReference(StringUtils.left(str(data.get("reference")), 64));
 		}
 		if (now == Pay1InvoiceStatus.PENDING) {
-			invoice.setLastError(null);
+			if (!expired) {
+				invoice.setLastError(null);
+				int days = Pay1Sending.load().getExpiryDays();
+				Date sent = invoice.getDateSent() != null ? invoice.getDateSent() : invoice.getDateCreated();
+				if (sent != null && sent.before(org.apache.commons.lang3.time.DateUtils.addDays(new Date(), -days))) {
+					invoice.setStatus(Pay1InvoiceStatus.EXPIRED);
+					invoice.setLastError("Not paid within " + days
+					        + " days: expired in MediHealth (Pay1 cannot cancel it; a late payment will be flagged)");
+				}
+			}
 			return service.savePay1Invoice(invoice);
 		}
 		invoice.setPaymentMethod(StringUtils.left(str(data.get("paymentMethod")), 64));
@@ -76,12 +99,20 @@ public class Pay1Checker {
 		invoice.setStatus(Pay1InvoiceStatus.COMPLETED);
 		invoice.setDatePaid(new Date());
 		invoice.setLastError(null);
-		Bill bill = invoice.getBill();
-		if (bill.getStatus() == BillStatus.PAID) {
+		if (Boolean.TRUE.equals(bill.getVoided())) {
+			invoice.setLastError("Paid on Pay1 after the bill was voided in MediHealth: settle or refund by hand");
+		} else if (bill.getStatus() == BillStatus.PAID && hasPay1Payment(bill, invoice.getAmount())) {
+			// our own earlier attempt already recorded it (e.g. it failed just after saving the payment)
+			invoice.setLastError(null);
+		} else if (bill.getStatus() == BillStatus.PAID) {
 			invoice.setLastError(
 			    "Paid on Pay1, but the bill was already PAID in MediHealth: possible double payment, check it");
 		} else {
 			recordPayment(bill, invoice.getAmount() != null ? invoice.getAmount() : paid);
+			if (expired) {
+				invoice.setLastError(
+				    "Paid on Pay1 after it had expired in MediHealth; the payment was recorded on the bill");
+			}
 		}
 		log.info("Pay1 invoice {} COMPLETED ({} {})", invoice.getInvoiceId(), invoice.getPaymentMethod(),
 		    invoice.getPaymentReference());
@@ -90,14 +121,30 @@ public class Pay1Checker {
 	
 	/** A "Pay1" payment for the amount sent; the bill settles itself (PAID when fully covered). */
 	static void recordPayment(Bill bill, BigDecimal amount) {
-		PaymentMode pay1 = Context.getService(PaymentModeService.class)
-		        .getPaymentModeByUuid(Pay1Visits.PAY1_PAYMENT_MODE_UUID);
+		// unproxied: core's RequiredDataAdvice cannot inspect a lazy Hibernate proxy of PaymentMode
+		PaymentMode pay1 = (PaymentMode) org.hibernate.Hibernate.unproxy(
+		    Context.getService(PaymentModeService.class).getPaymentModeByUuid(Pay1Visits.PAY1_PAYMENT_MODE_UUID));
 		Payment payment = new Payment();
 		payment.setInstanceType(pay1);
 		payment.setAmount(amount);
 		payment.setAmountTendered(amount);
 		bill.addPayment(payment);
 		Context.getService(BillService.class).saveBill(bill);
+	}
+	
+	/** True when the bill already holds a (non-voided) Pay1 payment of this amount. */
+	static boolean hasPay1Payment(Bill bill, BigDecimal amount) {
+		if (bill.getPayments() == null) {
+			return false;
+		}
+		for (Payment p : bill.getPayments()) {
+			if (!Boolean.TRUE.equals(p.getVoided()) && p.getInstanceType() != null
+			        && Pay1Visits.PAY1_PAYMENT_MODE_UUID.equals(p.getInstanceType().getUuid())
+			        && (amount == null || (p.getAmount() != null && p.getAmount().compareTo(amount) == 0))) {
+				return true;
+			}
+		}
+		return false;
 	}
 	
 	private static String str(Object o) {

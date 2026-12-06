@@ -21,6 +21,13 @@ public class Pay1Sending {
 	
 	public static final String DELAY = "billing.pay1.sendDelayMinutes";
 	
+	/** Days an unpaid Pay1 bill is waited for before MediHealth marks it EXPIRED. */
+	public static final String EXPIRY_DAYS = "billing.pay1.expiryDays";
+	
+	static final int DEFAULT_EXPIRY_DAYS = 7;
+	
+	private int expiryDays = DEFAULT_EXPIRY_DAYS;
+	
 	public static final String DATE_FORMAT = "yyyy-MM-dd HH:mm";
 	
 	/** Global property: the public address Pay1 calls when a bill is paid (our callback endpoint). */
@@ -55,6 +62,13 @@ public class Pay1Sending {
 		}
 		catch (NumberFormatException e) {
 			s.delayMinutes = DEFAULT_DELAY;
+		}
+		try {
+			s.expiryDays = Math.max(1,
+			    Integer.parseInt(StringUtils.trim(as.getGlobalProperty(EXPIRY_DAYS, String.valueOf(DEFAULT_EXPIRY_DAYS)))));
+		}
+		catch (NumberFormatException e) {
+			s.expiryDays = DEFAULT_EXPIRY_DAYS;
 		}
 		return s;
 	}
@@ -111,6 +125,14 @@ public class Pay1Sending {
 	
 	public void setSendFrom(Date sendFrom) {
 		this.sendFrom = sendFrom;
+	}
+	
+	public int getExpiryDays() {
+		return expiryDays;
+	}
+	
+	public void setExpiryDays(int expiryDays) {
+		this.expiryDays = Math.max(1, expiryDays);
 	}
 	
 	public int getDelayMinutes() {

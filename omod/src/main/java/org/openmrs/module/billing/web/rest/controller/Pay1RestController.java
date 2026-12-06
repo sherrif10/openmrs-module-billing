@@ -261,6 +261,7 @@ public class Pay1RestController extends BaseRestController {
 				p.put("name", cp.getLocation().getName());
 				p.put("cashPoints", new ArrayList<String>());
 				p.put("terminalId", m.getTerminals().get(cp.getLocation().getUuid()));
+				p.put("billerId", m.getBillers().get(cp.getLocation().getUuid()));
 				phcs.put(cp.getLocation().getUuid(), p);
 			}
 			@SuppressWarnings("unchecked")
@@ -292,6 +293,9 @@ public class Pay1RestController extends BaseRestController {
 		}
 		if (body.get("terminals") instanceof Map) {
 			m.setTerminals(strings((Map<String, Object>) body.get("terminals")));
+		}
+		if (body.get("billers") instanceof Map) {
+			m.setBillers(strings((Map<String, Object>) body.get("billers")));
 		}
 		if (body.containsKey("defaultDepartment")) {
 			m.setDefaultDepartment(str(body.get("defaultDepartment")));
@@ -413,6 +417,14 @@ public class Pay1RestController extends BaseRestController {
 				return error(HttpStatus.BAD_REQUEST, "The waiting time must be a whole number of minutes");
 			}
 		}
+		if (body.containsKey("expiryDays")) {
+			try {
+				s.setExpiryDays(Integer.parseInt(String.valueOf(body.get("expiryDays")).trim()));
+			}
+			catch (NumberFormatException e) {
+				return error(HttpStatus.BAD_REQUEST, "Expiry must be a whole number of days");
+			}
+		}
 		if (body.containsKey("callbackUrl")) {
 			String cb = str(body.get("callbackUrl"));
 			if (cb != null && !cb.toLowerCase().startsWith("https://")) {
@@ -500,12 +512,18 @@ public class Pay1RestController extends BaseRestController {
 		List<Object> candidates = new ArrayList<>();
 		candidates.add(invoiceIdParam);
 		candidates.add(referenceParam);
+		// Pay1's notice names the bill (invoiceID / "Bill ID") and its own reference; field names vary
+		String[] keys = { "invoiceID", "invoiceId", "invoice_id", "billID", "billId", "bill_id", "reference" };
+		List<Map<String, Object>> parts = new ArrayList<>();
 		if (body != null) {
-			candidates.add(body.get("invoiceID"));
-			candidates.add(body.get("reference"));
+			parts.add(body);
 			if (body.get("data") instanceof Map) {
-				candidates.add(((Map<String, Object>) body.get("data")).get("invoiceID"));
-				candidates.add(((Map<String, Object>) body.get("data")).get("reference"));
+				parts.add((Map<String, Object>) body.get("data"));
+			}
+		}
+		for (Map<String, Object> part : parts) {
+			for (String k : keys) {
+				candidates.add(part.get(k));
 			}
 		}
 		for (Object c : candidates) {
@@ -611,6 +629,7 @@ public class Pay1RestController extends BaseRestController {
 		    s.getSendFrom() == null ? null : new SimpleDateFormat(Pay1Sending.DATE_FORMAT).format(s.getSendFrom()));
 		m.put("delayMinutes", s.getDelayMinutes());
 		m.put("callbackUrl", Pay1Sending.callbackUrl());
+		m.put("expiryDays", s.getExpiryDays());
 		return m;
 	}
 	
