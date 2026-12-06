@@ -17,6 +17,10 @@ public interface Pay1InvoiceDAO {
 	
 	Pay1Invoice getByInvoiceId(String invoiceId);
 	
+	Pay1Invoice getByReference(String reference);
+	
+	List<Pay1Invoice> getInvoicesToCheck(Date checkedBefore, int limit);
+	
 	List<Pay1Invoice> getInvoices(Pay1InvoiceStatus status, Date since, int limit);
 	
 	List<Bill> getBillsToSend(Date createdFrom, Date createdBefore, String visitAttributeType, String paymentModeUuid,

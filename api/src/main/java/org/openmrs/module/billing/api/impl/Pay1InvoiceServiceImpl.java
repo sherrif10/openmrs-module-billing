@@ -45,6 +45,18 @@ public class Pay1InvoiceServiceImpl extends BaseOpenmrsService implements Pay1In
 	
 	@Override
 	@Transactional(readOnly = true)
+	public Pay1Invoice getPay1InvoiceByReference(String reference) {
+		return dao.getByReference(reference);
+	}
+	
+	@Override
+	@Transactional(readOnly = true)
+	public List<Pay1Invoice> getPay1InvoicesToCheck(Date checkedBefore, int limit) {
+		return dao.getInvoicesToCheck(checkedBefore, limit);
+	}
+	
+	@Override
+	@Transactional(readOnly = true)
 	public List<Pay1Invoice> getPay1Invoices(Pay1InvoiceStatus status, Date since, int limit) {
 		return dao.getInvoices(status, since, limit);
 	}
