@@ -1095,4 +1095,82 @@
                                  baseTableName="bill_exemption_rule" baseColumnNames="voided_by"
                                  referencedTableName="users" referencedColumnNames="user_id"/>
     </changeSet>
+
+    <changeSet id="medihealth.billing-pay1-001-20261205-create-pay1-invoice" author="sharif">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="billing_pay1_invoice"/>
+            </not>
+        </preConditions>
+        <comment>MediHealth: bills handed to Pay1One, with the Pay1 reference and payment status</comment>
+        <createTable tableName="billing_pay1_invoice">
+            <column name="pay1_invoice_id" type="int" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="bill_id" type="int">
+                <constraints nullable="false" unique="true" foreignKeyName="billing_pay1_invoice_bill_fk" references="cashier_bill(bill_id)"/>
+            </column>
+            <column name="invoice_id" type="varchar(64)">
+                <constraints nullable="false" unique="true"/>
+            </column>
+            <column name="reference" type="varchar(64)"/>
+            <column name="status" type="varchar(20)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="amount" type="decimal(19,2)"/>
+            <column name="customer_id" type="varchar(64)"/>
+            <column name="customer_phone" type="varchar(32)"/>
+            <column name="attempts" type="int" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="last_error" type="varchar(1024)"/>
+            <column name="date_sent" type="datetime"/>
+            <column name="date_last_checked" type="datetime"/>
+            <column name="date_paid" type="datetime"/>
+            <column name="payment_method" type="varchar(64)"/>
+            <column name="payment_reference" type="varchar(128)"/>
+            <column name="creator" type="int">
+                <constraints nullable="false" foreignKeyName="billing_pay1_invoice_creator_fk" references="users(user_id)"/>
+            </column>
+            <column name="date_created" type="datetime">
+                <constraints nullable="false"/>
+            </column>
+            <column name="changed_by" type="int">
+                <constraints foreignKeyName="billing_pay1_invoice_changed_by_fk" references="users(user_id)"/>
+            </column>
+            <column name="date_changed" type="datetime"/>
+            <column name="voided" type="boolean" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="voided_by" type="int">
+                <constraints foreignKeyName="billing_pay1_invoice_voided_by_fk" references="users(user_id)"/>
+            </column>
+            <column name="date_voided" type="datetime"/>
+            <column name="void_reason" type="varchar(255)"/>
+            <column name="uuid" type="char(38)">
+                <constraints nullable="false" unique="true"/>
+            </column>
+        </createTable>
+        <createIndex tableName="billing_pay1_invoice" indexName="billing_pay1_invoice_status_idx">
+            <column name="status"/>
+        </createIndex>
+    </changeSet>
+
+
+    <changeSet id="medihealth.billing-pay1-002-20261206-pay1-payment-mode" author="sharif">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">SELECT COUNT(*) FROM cashier_payment_mode WHERE uuid = '4f1c9d2e-7a3b-4e5f-9c1d-2b3a4c5d6e01'</sqlCheck>
+        </preConditions>
+        <comment>MediHealth: the "Pay1" payment mode (a choice at Start visit, not the default): the patient pays from their own Pay1 account</comment>
+        <insert tableName="cashier_payment_mode">
+            <column name="name" value="Pay1"/>
+            <column name="description" value="MediHealth: the patient pays from their own Pay1 account; the bill is sent to Pay1One"/>
+            <column name="creator" valueNumeric="1"/>
+            <column name="date_created" valueDate="2026-12-06T00:00:00"/>
+            <column name="retired" valueBoolean="false"/>
+            <column name="sort_order" valueNumeric="4"/>
+            <column name="uuid" value="4f1c9d2e-7a3b-4e5f-9c1d-2b3a4c5d6e01"/>
+        </insert>
+    </changeSet>
+
 </databaseChangeLog>

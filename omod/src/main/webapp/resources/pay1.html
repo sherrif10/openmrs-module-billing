@@ -40,6 +40,9 @@
   th { width:38%; color:var(--muted); font-weight:500; background:#fafafa; }
   .pill { display:inline-block; padding:2px 10px; border-radius:12px; font-size:12px; font-weight:600; }
   .pill.PENDING { background:var(--wait-bg); color:var(--wait); } .pill.COMPLETED { background:var(--ok-bg); color:var(--ok); }
+  .pill.FAILED, .pill.REVERSED { background:var(--bad-bg); color:var(--bad); }
+  .pill.EXPIRED { background:#e8e8e8; color:#525252; }
+  .check { display:flex; align-items:center; gap:8px; font-size:14px; } .check input { width:auto; }
   .pill.REVERSED { background:var(--bad-bg); color:var(--bad); }
   .hidden { display:none; }
   code { background:#f2f4f8; padding:1px 5px; font-size:12px; }
@@ -66,6 +69,10 @@
   <div id="denied" class="card hidden"></div>
 
   <div id="app" class="hidden">
+    <div class="card hidden" id="testBanner" style="border-left:6px solid #f1620e;background:#fff2e8">
+      <b style="color:#b8460b">TEST MODE: Pay1 is simulated.</b>
+      <span class="small">Nothing is sent to Pay1 and no money moves. Use "Simulate patient payment" in "Bills sent to Pay1" to test. QA only: switch it off before real use.</span>
+    </div>
     <div class="card status" id="status">
       <div class="dot"></div>
       <div><b id="statusTitle">Not tested yet</b><span id="statusText">Press "Test connection" to check that MediHealth can reach Pay1.</span></div>
@@ -82,6 +89,7 @@
         <div><label for="password">Password <span id="pwSaved"></span></label><input id="password" type="password" autocomplete="new-password"></div>
       </div>
       <div class="row">
+        <label class="check" style="margin-right:auto"><input type="checkbox" id="testMode"> Test mode: simulated Pay1 (QA only)</label>
         <button id="testBtn">Test connection</button>
         <button id="saveBtn" class="secondary">Save settings</button>
       </div>
@@ -111,6 +119,27 @@
         <div class="row"><button id="saveMapBtn">Save departments and terminals</button></div>
         <div id="saveMapMsg" class="msg"></div>
       </div>
+    </div>
+
+    <div class="card" id="sendCard">
+      <h2>Sending bills to Pay1</h2>
+      <p class="hint">When this is on, every new PENDING bill of a visit whose payment method is <b>Pay1</b> (chosen when the visit is started) is sent to Pay1 by itself (checked every minute), so the patient can pay it from their Pay1 account. Bills of cash, exempted or other visits are never sent. Only bills created from the time below are sent; older bills never are. The amount sent is the bill amount; the patient pays Pay1's transaction fee.</p>
+      <div class="grid">
+        <div><label class="check"><input type="checkbox" id="autoSend"> Send new bills to Pay1 automatically</label></div>
+        <div><label for="sendFrom">Send bills created from</label><input id="sendFrom" type="datetime-local"></div>
+        <div><label for="delayMinutes">Wait before sending (minutes; time to correct a bill)</label><input id="delayMinutes" type="number" min="0" max="120"></div>
+        <div><label for="expiryDays">Unpaid bills expire after (days; Pay1 cannot cancel a bill)</label><input id="expiryDays" type="number" min="1" max="365"></div>
+        <div style="grid-column:1/-1"><label for="callbackUrl">Pay1 callback address (give it to Pay1; they call it when a patient pays. MediHealth also checks every minute by itself)</label><input id="callbackUrl" spellcheck="false" placeholder="https://…/medihealth/ws/rest/v1/billing/api/pay1/callback"></div>
+      </div>
+      <div class="row"><button id="saveSendBtn">Save sending settings</button></div>
+      <div id="sendMsg" class="msg"></div>
+      <h3 style="margin-top:22px">Bills sent to Pay1</h3>
+      <div class="row">
+        <select id="invStatus" style="max-width:220px"><option value="">All</option><option>PENDING</option><option>COMPLETED</option><option>FAILED</option><option>REVERSED</option><option>EXPIRED</option></select>
+        <button id="invBtn" class="secondary">Refresh</button>
+      </div>
+      <div id="invMsg" class="msg"></div>
+      <div class="scroll"><table class="list hidden" id="invTable" style="cursor:default"></table></div>
     </div>
 
     <div class="card">
@@ -159,7 +188,7 @@
     });
   }
   function typed() {
-    return { baseUrl: $('baseUrl').value, username: $('username').value, billerId: $('billerId').value, password: $('password').value };
+    return { baseUrl: $('baseUrl').value, username: $('username').value, billerId: $('billerId').value, password: $('password').value, testMode: $('testMode').checked };
   }
   function setStatus(kind, title, text) {
     $('status').className = 'card status ' + kind;
@@ -175,6 +204,8 @@
     $('billerId').value = s.billerId || '';
     $('password').value = '';
     $('pwSaved').textContent = s.passwordSaved ? '(saved)' : '(not saved yet)';
+    $('testMode').checked = !!s.testMode; window.__pay1Test = !!s.testMode;
+    $('testBanner').classList.toggle('hidden', !s.testMode);
   }
   function busy(on) { ['testBtn', 'saveBtn', 'lookupBtn'].forEach(function (id) { $(id).disabled = on; }); }
   function fail(e, where) {
@@ -229,6 +260,7 @@
   $('saveBtn').onclick = function () {
     busy(true); $('settingsMsg').textContent = '';
     call('POST', '/settings', typed()).then(function (s) {
+      setTimeout(function () { if (typeof loadInvoices === 'function') loadInvoices(); }, 300);
       fill(s);
       $('settingsMsg').className = 'msg ok';
       $('settingsMsg').textContent = 'Saved.' + (s.problem ? ' Still needed: ' + s.problem + '.' : ' Press "Test connection" to check it.');
@@ -269,10 +301,11 @@
           return '<tr><td>' + esc(t.label) + '</td><td class="num">' + (t.services == null ? '<span class="small">stock items</span>' : esc(t.services)) +
             '</td><td><input data-type="' + esc(t.key) + '" list="pay1Depts" value="' + esc(t.pay1Department || '') + '" placeholder="not mapped"></td></tr>';
         }).join('') + '</tbody>';
-      $('phcTable').innerHTML = '<thead><tr><th>PHC</th><th>Cash points</th><th>Pay1 terminal ID</th></tr></thead><tbody>' +
+      $('phcTable').innerHTML = '<thead><tr><th>PHC</th><th>Cash points</th><th>Pay1 Biller ID (from Pay1, one per facility)</th><th>Pay1 terminal ID (optional)</th></tr></thead><tbody>' +
         m.phcs.map(function (p) {
           return '<tr><td>' + esc(p.name) + '</td><td class="small">' + esc(p.cashPoints.join(', ')) +
-            '</td><td><input data-phc="' + esc(p.uuid) + '" value="' + esc(p.terminalId || '') + '" placeholder="not set"></td></tr>';
+            '</td><td><input data-biller="' + esc(p.uuid) + '" value="' + esc(p.billerId || '') + '" placeholder="general Biller ID"></td>' +
+            '<td><input data-phc="' + esc(p.uuid) + '" value="' + esc(p.terminalId || '') + '" placeholder="not set"></td></tr>';
         }).join('') + '</tbody>';
       $('defaultDepartment').value = m.defaultDepartment || '';
       $('channelName').value = m.channelName || '';
@@ -280,11 +313,12 @@
     }).catch(function (e) { fail(e, $('mapMsg')); });
   }
   $('saveMapBtn').onclick = function () {
-    var departments = {}, terminals = {};
+    var departments = {}, terminals = {}, billers = {};
+    document.querySelectorAll('input[data-biller]').forEach(function (i) { if (i.value.trim()) billers[i.getAttribute('data-biller')] = i.value.trim(); });
     document.querySelectorAll('input[data-type]').forEach(function (i) { if (i.value.trim()) departments[i.getAttribute('data-type')] = i.value.trim(); });
     document.querySelectorAll('input[data-phc]').forEach(function (i) { if (i.value.trim()) terminals[i.getAttribute('data-phc')] = i.value.trim(); });
     $('saveMapBtn').disabled = true; $('saveMapMsg').textContent = '';
-    call('POST', '/mapping', { departments: departments, terminals: terminals, defaultDepartment: $('defaultDepartment').value, channelName: $('channelName').value })
+    call('POST', '/mapping', { departments: departments, terminals: terminals, billers: billers, defaultDepartment: $('defaultDepartment').value, channelName: $('channelName').value })
       .then(function () { $('saveMapMsg').className = 'msg ok'; $('saveMapMsg').textContent = 'Saved.'; loadMapping(); })
       .catch(function (e) { fail(e, $('saveMapMsg')); })
       .then(function () { $('saveMapBtn').disabled = false; });
@@ -305,6 +339,81 @@
   };
   $('billQ').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('billsBtn').click(); });
 
+
+  // ---- step 3: sending bills
+  function when(v) { return v ? new Date(v).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : ''; }
+  function loadSending() {
+    call('GET', '/sending').then(function (s) {
+      $('autoSend').checked = !!s.autoSend; $('delayMinutes').value = s.delayMinutes;
+      $('sendFrom').value = s.sendFrom ? s.sendFrom.replace(' ', 'T') : '';
+      $('expiryDays').value = s.expiryDays || 7;
+      $('callbackUrl').value = s.callbackUrl || (location.origin + '/medihealth/ws/rest/v1/billing/api/pay1/callback');
+    }).catch(function (e) { fail(e, $('sendMsg')); });
+  }
+  $('saveSendBtn').onclick = function () {
+    $('saveSendBtn').disabled = true; $('sendMsg').textContent = '';
+    call('POST', '/sending', { autoSend: $('autoSend').checked, sendFrom: $('sendFrom').value || null, delayMinutes: $('delayMinutes').value, expiryDays: $('expiryDays').value, callbackUrl: $('callbackUrl').value || null })
+      .then(function (s) {
+        $('sendFrom').value = s.sendFrom ? s.sendFrom.replace(' ', 'T') : '';
+        $('sendMsg').className = 'msg ok';
+        $('sendMsg').textContent = s.autoSend ? 'Saved. New bills created from ' + s.sendFrom + ' go to Pay1 ' + s.delayMinutes + ' minute(s) after they are made.' : 'Saved. Automatic sending is off.';
+      }).catch(function (e) { fail(e, $('sendMsg')); }).then(function () { $('saveSendBtn').disabled = false; });
+  };
+  function loadInvoices() {
+    $('invMsg').textContent = '';
+    call('GET', '/invoices?limit=100&status=' + encodeURIComponent($('invStatus').value)).then(function (list) {
+      if (!list.length) { $('invTable').classList.add('hidden'); $('invMsg').className = 'msg'; $('invMsg').textContent = 'No bills sent to Pay1 yet.'; return; }
+      $('invTable').innerHTML = '<thead><tr><th>Receipt</th><th>Patient</th><th>Cash point</th><th class="num">Amount (₦)</th><th>Pay1 status</th><th>Pay1 reference</th><th>Sent</th><th>Paid</th><th></th></tr></thead><tbody>' +
+        list.map(function (i) {
+          return '<tr><td>' + esc(i.receiptNumber) + '</td><td>' + esc(i.patient) + '</td><td>' + esc(i.cashPoint) + '</td><td class="num">' + money(i.amount) +
+            '</td><td><span class="pill ' + esc(i.status) + '">' + esc(i.status) + '</span>' + (i.lastError ? '<div class="small" style="color:var(--bad)">' + esc(i.lastError) + '</div>' : '') +
+            '</td><td>' + esc(i.reference || '–') + '</td><td class="small">' + esc(when(i.dateSent)) + '</td><td class="small">' +
+            (i.datePaid ? esc(when(i.datePaid)) + '<div>' + esc([i.paymentMethod, i.paymentReference].filter(Boolean).join(' · ')) + '</div>' : (i.status === 'PENDING' ? 'waiting' + (i.dateLastChecked ? '<div>checked ' + esc(when(i.dateLastChecked)) + '</div>' : '') : '')) + '</td><td>' +
+            (i.status === 'FAILED' ? '<button class="secondary resend" data-bill="' + esc(i.bill) + '">Send again</button>' : '') +
+            (i.status === 'PENDING' ? '<button class="secondary checknow" data-inv="' + esc(i.uuid) + '">Check now</button>' : '') +
+            (window.__pay1Test && (i.status === 'PENDING' || i.status === 'EXPIRED') ?
+              '<div class="sim" style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap">' +
+              '<button class="secondary simulate" data-inv="' + esc(i.uuid) + '" data-act="pay">Simulate patient payment</button>' +
+              '<button class="secondary simulate" data-inv="' + esc(i.uuid) + '" data-act="reverse">Simulate reversal</button>' +
+              '<button class="secondary simulate" data-inv="' + esc(i.uuid) + '" data-act="wrongAmount">Simulate wrong amount</button></div>' : '') + '</td></tr>';
+        }).join('') + '</tbody>';
+      $('invTable').classList.remove('hidden');
+      document.querySelectorAll('button.simulate').forEach(function (b) {
+        b.onclick = function () {
+          b.disabled = true; $('invMsg').className = 'msg'; $('invMsg').textContent = 'Simulating on Pay1 (test mode)…';
+          call('POST', '/simulate', { invoice: b.getAttribute('data-inv'), action: b.getAttribute('data-act') }).then(function (r) {
+            $('invMsg').className = 'msg ok';
+            $('invMsg').textContent = r.message + ' Refreshing in 70 seconds…';
+            setTimeout(loadInvoices, 70000);
+          }).catch(function (e) { fail(e, $('invMsg')); b.disabled = false; });
+        };
+      });
+      document.querySelectorAll('button.checknow').forEach(function (b) {
+        b.onclick = function () {
+          b.disabled = true; $('invMsg').className = 'msg'; $('invMsg').textContent = 'Asking Pay1…';
+          call('POST', '/check', { invoice: b.getAttribute('data-inv') }).then(function (i) {
+            $('invMsg').className = 'msg ' + (i.lastError ? 'bad' : 'ok');
+            $('invMsg').textContent = i.invoiceId + ': ' + i.status + (i.status === 'COMPLETED' ? ', paid ' + when(i.datePaid) + ' (bill now ' + i.billStatus + ')' : '') + (i.lastError ? ' - ' + i.lastError : '');
+            loadInvoices();
+          }).catch(function (e) { fail(e, $('invMsg')); b.disabled = false; });
+        };
+      });
+      document.querySelectorAll('button.resend').forEach(function (b) {
+        b.onclick = function () { b.disabled = true; sendBill(b.getAttribute('data-bill'), $('invMsg')).then(loadInvoices); };
+      });
+    }).catch(function (e) { fail(e, $('invMsg')); });
+  }
+  function sendBill(uuid, msgEl) {
+    msgEl.className = 'msg'; msgEl.textContent = 'Sending to Pay1…';
+    return call('POST', '/send', { bill: uuid }).then(function (i) {
+      msgEl.className = 'msg ' + (i.status === 'FAILED' ? 'bad' : 'ok');
+      msgEl.textContent = i.status === 'FAILED' ? 'Not sent: ' + (i.lastError || 'unknown reason') : 'Sent to Pay1 (' + i.invoiceId + '), status ' + i.status + ', Pay1 reference ' + (i.reference || '–');
+      return i;
+    }).catch(function (e) { fail(e, msgEl); });
+  }
+  $('invBtn').onclick = loadInvoices; $('invStatus').onchange = loadInvoices;
+  loadSending(); loadInvoices();
+
   function preview(uuid) {
     var box = $('preview');
     box.className = ''; box.innerHTML = '<p class="small">Building the preview…</p>';
@@ -317,6 +426,7 @@
       if (p.problems.length) html += '<ul class="issues bad">' + p.problems.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
       if (p.warnings.length) html += '<ul class="issues warn">' + p.warnings.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
       html += '<table>' + [
+        ['Visit payment method', p.pay1Visit ? '<span class="pill COMPLETED">Pay1</span>' : esc(p.visitPaymentMethod || 'not chosen') + ' <span class="small">(not Pay1: automatic sending skips this bill)</span>'],
         ['Invoice ID', esc(r.invoiceID)], ['Customer', esc(meta.customerName) + ' · ID ' + esc(r.customerID)],
         ['Phone', esc(meta.customerPhone || '–')], ['Terminal ID', esc(r.terminalID || '–')],
         ['Biller ID', esc(r.billerID || '–')], ['Channel', esc(r.channelName)], ['Narrative', esc(r.narrative)],
@@ -328,8 +438,18 @@
             '</td><td class="num">' + esc(l.Quantity) + '</td><td class="num">' + money(l.UnitPrice) + '</td><td class="num">' + money(l.Amount) +
             '</td><td class="small">' + esc(l.ItemCode) + '</td></tr>';
         }).join('') + '</tbody></table></div>';
+      var sent = p.pay1Invoice;
+      if (sent && sent.status !== 'FAILED') {
+        html += '<div class="msg ok">Already on Pay1: ' + esc(sent.invoiceId) + ', status <span class="pill ' + esc(sent.status) + '">' + esc(sent.status) + '</span>, reference ' + esc(sent.reference || '–') + ' (sent ' + esc(when(sent.dateSent)) + '). A Pay1 bill cannot be changed or sent again.</div>';
+      } else if (p.ready) {
+        html += (sent ? '<div class="msg bad">Last attempt failed: ' + esc(sent.lastError) + '</div>' : '') + '<div class="row"><button id="sendNowBtn">Send to Pay1 now</button></div><div id="sendNowMsg" class="msg"></div>';
+      }
       html += '<details><summary>Show the exact request for Pay1</summary><pre>' + esc(JSON.stringify(r, null, 2)) + '</pre></details>';
       box.innerHTML = html;
+      if ($('sendNowBtn')) $('sendNowBtn').onclick = function () {
+        $('sendNowBtn').disabled = true;
+        sendBill(uuid, $('sendNowMsg')).then(function (i) { loadInvoices(); if (i && i.status !== 'FAILED') setTimeout(function () { preview(uuid); }, 1500); else $('sendNowBtn').disabled = false; });
+      };
       box.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }).catch(function (e) { box.innerHTML = '<div class="msg bad">' + esc((e && e.message) || 'Preview failed') + '</div>'; if (e && e.login) fail(e); });
   }

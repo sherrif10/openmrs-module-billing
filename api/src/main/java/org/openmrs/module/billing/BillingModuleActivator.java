@@ -14,11 +14,17 @@
 package org.openmrs.module.billing;
 
 import lombok.extern.slf4j.Slf4j;
+import org.openmrs.api.context.Context;
 import org.openmrs.module.BaseModuleActivator;
 import org.openmrs.module.Module;
 import org.openmrs.module.ModuleFactory;
+import org.openmrs.module.billing.pay1.Pay1SyncTask;
 import org.openmrs.module.billing.web.CashierWebConstants;
 import org.openmrs.module.web.WebModuleUtil;
+import org.openmrs.scheduler.SchedulerService;
+import org.openmrs.scheduler.TaskDefinition;
+
+import java.util.Date;
 
 /**
  * This class contains the logic that is run every time this module is either started or stopped.
@@ -39,7 +45,34 @@ public class BillingModuleActivator extends BaseModuleActivator {
 	 */
 	@Override
 	public void started() {
+		registerPay1SyncTask();
 		log.info("OpenMRS Billing Module started");
+	}
+	
+	/**
+	 * MediHealth: the every-minute task that hands new bills to Pay1 (it does nothing until automatic
+	 * sending is switched on on the Pay1 page). Created once; an administrator may stop it in the
+	 * scheduler.
+	 */
+	private void registerPay1SyncTask() {
+		try {
+			SchedulerService scheduler = Context.getSchedulerService();
+			if (scheduler.getTaskByName(Pay1SyncTask.TASK_NAME) != null) {
+				return;
+			}
+			TaskDefinition task = new TaskDefinition();
+			task.setName(Pay1SyncTask.TASK_NAME);
+			task.setDescription("Sends new PENDING bills to Pay1One when automatic sending is on (billing module)");
+			task.setTaskClass(Pay1SyncTask.class.getName());
+			task.setStartTime(new Date());
+			task.setRepeatInterval(60L);
+			task.setStartOnStartup(true);
+			scheduler.saveTaskDefinition(task);
+			scheduler.scheduleTask(task);
+		}
+		catch (Exception e) {
+			log.error("Could not create the Pay1 sync task", e);
+		}
 	}
 	
 	/**
