@@ -581,6 +581,12 @@ public class Pay1RestController extends BaseRestController {
 			m.put("receiptNumber", b.getReceiptNumber());
 			m.put("billStatus", String.valueOf(b.getStatus()));
 			m.put("total", b.getTotal());
+			// so the pharmacist can confirm with the patient who the Pay1 bill is for
+			org.openmrs.Patient p = b.getPatient();
+			m.put("patientName", p == null || p.getPersonName() == null ? null : p.getPersonName().getFullName());
+			m.put("patientId", Pay1BillBuilder.medihealthId(p));
+			m.put("patientPhone", StringUtils.trimToNull(Pay1BillBuilder.phone(p)));
+			m.put("phoneIsNextOfKin", Pay1BillBuilder.NEXT_OF_KIN_PHONE_ATTRIBUTE.equals(Pay1BillBuilder.phoneType(p)));
 			PaymentMode mode = Pay1Visits.paymentModeOf(b);
 			m.put("visitPaymentMethod", mode == null ? null : mode.getName());
 			Pay1Invoice i = service.getPay1InvoiceByBill(b);
