@@ -5,17 +5,28 @@ import org.openmrs.api.APIAuthenticationException;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.billing.api.BillService;
 import org.openmrs.module.billing.api.BillableServiceService;
+import org.openmrs.module.billing.api.Pay1InvoiceService;
 import org.openmrs.module.billing.api.CashPointService;
 import org.openmrs.module.billing.api.base.PagingInfo;
 import org.openmrs.module.billing.api.model.Bill;
 import org.openmrs.module.billing.api.model.BillableService;
 import org.openmrs.module.billing.api.model.CashPoint;
+import org.openmrs.module.billing.api.model.Pay1Invoice;
+import org.openmrs.module.billing.api.model.Pay1InvoiceStatus;
 import org.openmrs.module.billing.api.search.BillSearch;
 import org.openmrs.module.billing.api.search.BillableServiceSearch;
 import org.openmrs.module.billing.api.search.CashPointSearch;
 import org.openmrs.module.billing.pay1.Pay1BillBuilder;
+import org.openmrs.module.billing.pay1.Pay1Callbacks;
+import org.openmrs.module.billing.pay1.Pay1Checker;
 import org.openmrs.module.billing.pay1.Pay1Client;
 import org.openmrs.module.billing.pay1.Pay1Mapping;
+import org.openmrs.module.billing.pay1.Pay1Reconciliation;
+import org.openmrs.module.billing.pay1.Pay1Sender;
+import org.openmrs.module.billing.pay1.Pay1Sending;
+import org.openmrs.module.billing.pay1.Pay1Simulator;
+import org.openmrs.module.billing.pay1.Pay1Visits;
+import org.openmrs.module.billing.api.model.PaymentMode;
 import org.openmrs.module.billing.pay1.Pay1Settings;
 import org.openmrs.module.billing.web.rest.controller.base.CashierResourceController;
 import org.openmrs.module.webservices.rest.web.RestConstants;
@@ -29,8 +40,10 @@ import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +60,19 @@ import java.util.Map;
  * saving</li>
  * <li>POST /ws/rest/v1/billing/api/pay1/lookup {"reference"} : the status of one Pay1
  * transaction</li>
+ * <li>GET/POST /ws/rest/v1/billing/api/pay1/sending : automatic sending (on/off, from when,
+ * delay)</li>
+ * <li>POST /ws/rest/v1/billing/api/pay1/send {"bill"} : hand one bill to Pay1 now</li>
+ * <li>GET /ws/rest/v1/billing/api/pay1/invoices ?status=&amp;limit= : bills handed to Pay1, newest
+ * first</li>
+ * <li>POST /ws/rest/v1/billing/api/pay1/check {"invoice"} : ask Pay1 now whether a bill was
+ * paid</li>
+ * <li>POST /ws/rest/v1/billing/api/pay1/callback : Pay1's payment notice (no login). It only queues
+ * a check; the bill is marked paid only after Pay1 itself confirms it.</li>
+ * <li>GET /ws/rest/v1/billing/api/pay1/status ?bill= | ?patient= : Pay1 payment status for staff
+ * screens (privilege "View Cashier Bills", not admin)</li>
+ * <li>GET /ws/rest/v1/billing/api/pay1/reconciliation ?from=&amp;to=&amp;location=&amp;format=csv :
+ * Pay1 reconciliation (admin: all PHCs; "View Cashier Bills": the login PHC only)</li>
  * </ul>
  */
 @Controller
@@ -82,6 +108,10 @@ public class Pay1RestController extends BaseRestController {
 		toSave.setBillerId(s.getBillerId());
 		toSave.setPassword(str(body.get("password")));
 		toSave.save();
+		if (body.containsKey("testMode")) {
+			setGlobal(Pay1Simulator.TEST_MODE, String.valueOf(Boolean.parseBoolean(String.valueOf(body.get("testMode")))),
+			    "MediHealth: true = Pay1 TEST MODE (QA only): Pay1 calls are simulated, nothing reaches Pay1");
+		}
 		return new ResponseEntity<Object>(describe(Pay1Settings.load()), HttpStatus.OK);
 	}
 	
@@ -170,6 +200,7 @@ public class Pay1RestController extends BaseRestController {
 		out.put("passwordSaved", StringUtils.isNotBlank(s.getPassword()));
 		out.put("merchant", s.merchantCode());
 		out.put("problem", s.problem());
+		out.put("testMode", Pay1Simulator.isOn());
 		return out;
 	}
 	
@@ -240,6 +271,7 @@ public class Pay1RestController extends BaseRestController {
 				p.put("name", cp.getLocation().getName());
 				p.put("cashPoints", new ArrayList<String>());
 				p.put("terminalId", m.getTerminals().get(cp.getLocation().getUuid()));
+				p.put("billerId", m.getBillers().get(cp.getLocation().getUuid()));
 				phcs.put(cp.getLocation().getUuid(), p);
 			}
 			@SuppressWarnings("unchecked")
@@ -271,6 +303,9 @@ public class Pay1RestController extends BaseRestController {
 		}
 		if (body.get("terminals") instanceof Map) {
 			m.setTerminals(strings((Map<String, Object>) body.get("terminals")));
+		}
+		if (body.get("billers") instanceof Map) {
+			m.setBillers(strings((Map<String, Object>) body.get("billers")));
 		}
 		if (body.containsKey("defaultDepartment")) {
 			m.setDefaultDepartment(str(body.get("defaultDepartment")));
@@ -344,7 +379,382 @@ public class Pay1RestController extends BaseRestController {
 		out.put("problems", built.problems);
 		out.put("warnings", built.warnings);
 		out.put("pay1Request", built.body);
+		PaymentMode visitMode = Pay1Visits.paymentModeOf(bill);
+		out.put("visitPaymentMethod", visitMode == null ? null : visitMode.getName());
+		out.put("pay1Visit", visitMode != null && Pay1Visits.PAY1_PAYMENT_MODE_UUID.equals(visitMode.getUuid()));
+		Pay1Invoice sent = Context.getService(Pay1InvoiceService.class).getPay1InvoiceByBill(bill);
+		out.put("pay1Invoice", sent == null ? null : invoice(sent));
 		return new ResponseEntity<Object>(out, HttpStatus.OK);
+	}
+	
+	/** Automatic sending: on/off, from when (old bills are never sent) and how long a bill waits. */
+	@RequestMapping(value = "/sending", method = RequestMethod.GET)
+	@ResponseBody
+	public ResponseEntity<Object> getSending() {
+		ResponseEntity<Object> denied = checkAccess();
+		if (denied != null) {
+			return denied;
+		}
+		return new ResponseEntity<Object>(describe(Pay1Sending.load()), HttpStatus.OK);
+	}
+	
+	@RequestMapping(value = "/sending", method = RequestMethod.POST)
+	@ResponseBody
+	public ResponseEntity<Object> saveSending(@RequestBody Map<String, Object> body) {
+		ResponseEntity<Object> denied = checkAccess();
+		if (denied != null) {
+			return denied;
+		}
+		Pay1Sending s = Pay1Sending.load();
+		if (body.containsKey("autoSend")) {
+			s.setAutoSend(Boolean.parseBoolean(String.valueOf(body.get("autoSend"))));
+		}
+		if (body.containsKey("sendFrom")) {
+			String from = str(body.get("sendFrom"));
+			if (from != null && from.contains("T")) {
+				from = from.replace('T', ' ');
+			}
+			if (from != null && Pay1Sending.parse(from) == null) {
+				return error(HttpStatus.BAD_REQUEST, "\"Send bills created from\" must look like 2026-12-05 14:30");
+			}
+			s.setSendFrom(from == null ? null : Pay1Sending.parse(from));
+		}
+		if (body.containsKey("delayMinutes")) {
+			try {
+				s.setDelayMinutes(Integer.parseInt(String.valueOf(body.get("delayMinutes")).trim()));
+			}
+			catch (NumberFormatException e) {
+				return error(HttpStatus.BAD_REQUEST, "The waiting time must be a whole number of minutes");
+			}
+		}
+		if (body.containsKey("expiryDays")) {
+			try {
+				s.setExpiryDays(Integer.parseInt(String.valueOf(body.get("expiryDays")).trim()));
+			}
+			catch (NumberFormatException e) {
+				return error(HttpStatus.BAD_REQUEST, "Expiry must be a whole number of days");
+			}
+		}
+		if (body.containsKey("callbackUrl")) {
+			String cb = str(body.get("callbackUrl"));
+			if (cb != null && !cb.toLowerCase().startsWith("https://")) {
+				return error(HttpStatus.BAD_REQUEST, "The callback address must start with https://");
+			}
+			Pay1Sending.saveCallbackUrl(cb);
+		}
+		if (s.isAutoSend() && Pay1Settings.load().problem() != null) {
+			return error(HttpStatus.BAD_REQUEST, "Save working connection settings first: " + Pay1Settings.load().problem());
+		}
+		s.save();
+		return new ResponseEntity<Object>(describe(Pay1Sending.load()), HttpStatus.OK);
+	}
+	
+	/** Hands one bill to Pay1 now (or returns what Pay1 already holds for it). */
+	@RequestMapping(value = "/send", method = RequestMethod.POST)
+	@ResponseBody
+	public ResponseEntity<Object> send(@RequestBody Map<String, Object> body) {
+		ResponseEntity<Object> denied = checkAccess();
+		if (denied != null) {
+			return denied;
+		}
+		Bill bill = Context.getService(BillService.class).getBillByUuid(str(body.get("bill")));
+		if (bill == null) {
+			return error(HttpStatus.NOT_FOUND, "No bill " + body.get("bill"));
+		}
+		return new ResponseEntity<Object>(invoice(new Pay1Sender().send(bill)), HttpStatus.OK);
+	}
+	
+	@RequestMapping(value = "/invoices", method = RequestMethod.GET)
+	@ResponseBody
+	public ResponseEntity<Object> invoices(@RequestParam(value = "status", required = false) String status,
+	        @RequestParam(value = "limit", required = false, defaultValue = "50") int limit) {
+		ResponseEntity<Object> denied = checkAccess();
+		if (denied != null) {
+			return denied;
+		}
+		Pay1InvoiceStatus st = null;
+		if (StringUtils.isNotBlank(status)) {
+			try {
+				st = Pay1InvoiceStatus.valueOf(status.trim().toUpperCase());
+			}
+			catch (IllegalArgumentException e) {
+				return error(HttpStatus.BAD_REQUEST, "Unknown status " + status);
+			}
+		}
+		List<Map<String, Object>> out = new ArrayList<>();
+		for (Pay1Invoice i : Context.getService(Pay1InvoiceService.class).getPay1Invoices(st, null,
+		    Math.max(1, Math.min(limit, 500)))) {
+			out.add(invoice(i));
+		}
+		return new ResponseEntity<Object>(out, HttpStatus.OK);
+	}
+	
+	/** Asks Pay1 now whether one bill was paid (admin "Check now"). */
+	@RequestMapping(value = "/check", method = RequestMethod.POST)
+	@ResponseBody
+	public ResponseEntity<Object> check(@RequestBody Map<String, Object> body) {
+		ResponseEntity<Object> denied = checkAccess();
+		if (denied != null) {
+			return denied;
+		}
+		Pay1InvoiceService service = Context.getService(Pay1InvoiceService.class);
+		Pay1Invoice invoice = service.getPay1InvoiceByUuid(str(body.get("invoice")));
+		if (invoice == null) {
+			invoice = service.getPay1InvoiceByInvoiceId(str(body.get("invoice")));
+		}
+		if (invoice == null) {
+			return error(HttpStatus.NOT_FOUND, "No Pay1 bill " + body.get("invoice"));
+		}
+		return new ResponseEntity<Object>(invoice(new Pay1Checker().check(invoice)), HttpStatus.OK);
+	}
+	
+	/**
+	 * Pay1's payment notice. No login: it only queues the invoiceID/reference it names for the sync
+	 * task, which then asks Pay1 itself; nothing in the notice is trusted or stored.
+	 */
+	@RequestMapping(value = "/callback", method = { RequestMethod.POST, RequestMethod.GET })
+	@ResponseBody
+	@SuppressWarnings("unchecked")
+	public ResponseEntity<Object> callback(@RequestBody(required = false) Map<String, Object> body,
+	        @RequestParam(value = "invoiceID", required = false) String invoiceIdParam,
+	        @RequestParam(value = "reference", required = false) String referenceParam) {
+		int queued = 0;
+		List<Object> candidates = new ArrayList<>();
+		candidates.add(invoiceIdParam);
+		candidates.add(referenceParam);
+		// Pay1's notice names the bill (invoiceID / "Bill ID") and its own reference; field names vary
+		String[] keys = { "invoiceID", "invoiceId", "invoice_id", "billID", "billId", "bill_id", "reference" };
+		List<Map<String, Object>> parts = new ArrayList<>();
+		if (body != null) {
+			parts.add(body);
+			if (body.get("data") instanceof Map) {
+				parts.add((Map<String, Object>) body.get("data"));
+			}
+		}
+		for (Map<String, Object> part : parts) {
+			for (String k : keys) {
+				candidates.add(part.get(k));
+			}
+		}
+		for (Object c : candidates) {
+			if (c != null && Pay1Callbacks.request(String.valueOf(c))) {
+				queued++;
+			}
+		}
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("received", true);
+		out.put("queued", queued);
+		return new ResponseEntity<Object>(out, HttpStatus.OK);
+	}
+	
+	/** Pay1 payment status of a bill or of a patient's recent bills, for pharmacy/lab screens. */
+	@RequestMapping(value = "/status", method = RequestMethod.GET)
+	@ResponseBody
+	public ResponseEntity<Object> status(@RequestParam(value = "bill", required = false) String billRef,
+	        @RequestParam(value = "patient", required = false) String patientUuid) {
+		if (!Context.isAuthenticated()) {
+			throw new APIAuthenticationException("Log in first");
+		}
+		if (!Context.hasPrivilege(org.openmrs.module.billing.api.util.PrivilegeConstants.VIEW_BILLS)) {
+			return error(HttpStatus.FORBIDDEN, "Viewing bills needs the privilege \"View Cashier Bills\"");
+		}
+		BillService bills = Context.getService(BillService.class);
+		Pay1InvoiceService service = Context.getService(Pay1InvoiceService.class);
+		List<Bill> found = new ArrayList<>();
+		if (StringUtils.isNotBlank(billRef)) {
+			Bill b = bills.getBillByUuid(billRef.trim());
+			if (b == null) {
+				b = bills.getBillByReceiptNumber(billRef.trim());
+			}
+			if (b != null) {
+				found.add(b);
+			}
+		} else if (StringUtils.isNotBlank(patientUuid)) {
+			org.openmrs.Patient patient = Context.getPatientService().getPatientByUuid(patientUuid.trim());
+			if (patient == null) {
+				return error(HttpStatus.NOT_FOUND, "No patient " + patientUuid);
+			}
+			found.addAll(bills.getBillsByPatientUuid(patient.getUuid(), new PagingInfo(1, 20)));
+		} else {
+			return error(HttpStatus.BAD_REQUEST, "Give ?bill= or ?patient=");
+		}
+		List<Map<String, Object>> out = new ArrayList<>();
+		for (Bill b : found) {
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("bill", b.getUuid());
+			m.put("receiptNumber", b.getReceiptNumber());
+			m.put("billStatus", String.valueOf(b.getStatus()));
+			m.put("total", b.getTotal());
+			// so the pharmacist can confirm with the patient who the Pay1 bill is for
+			org.openmrs.Patient p = b.getPatient();
+			m.put("patientName", p == null || p.getPersonName() == null ? null : p.getPersonName().getFullName());
+			m.put("patientId", Pay1BillBuilder.medihealthId(p));
+			m.put("patientPhone", StringUtils.trimToNull(Pay1BillBuilder.phone(p)));
+			m.put("phoneIsNextOfKin", Pay1BillBuilder.NEXT_OF_KIN_PHONE_ATTRIBUTE.equals(Pay1BillBuilder.phoneType(p)));
+			PaymentMode mode = Pay1Visits.paymentModeOf(b);
+			m.put("visitPaymentMethod", mode == null ? null : mode.getName());
+			Pay1Invoice i = service.getPay1InvoiceByBill(b);
+			m.put("pay1Status", i == null ? null : String.valueOf(i.getStatus()));
+			m.put("pay1InvoiceId", i == null ? null : i.getInvoiceId());
+			m.put("pay1Reference", i == null ? null : i.getReference());
+			m.put("datePaid", i == null ? null : i.getDatePaid());
+			m.put("paymentMethod", i == null ? null : i.getPaymentMethod());
+			m.put("paymentReference", i == null ? null : i.getPaymentReference());
+			m.put("problem", i == null ? null : i.getLastError());
+			out.add(m);
+		}
+		return new ResponseEntity<Object>(out, HttpStatus.OK);
+	}
+	
+	/**
+	 * Pay1 reconciliation for a period (days in the report time zone, "to" included): what Pay1 says
+	 * was paid against the Pay1 payments on MediHealth bills, per PHC, with every difference.
+	 * Administrators see every PHC (or the one asked for); other staff with "View Cashier Bills" see
+	 * only the PHC they logged in at. format=csv downloads it.
+	 */
+	@RequestMapping(value = "/reconciliation", method = RequestMethod.GET)
+	@ResponseBody
+	public ResponseEntity<Object> reconciliation(@RequestParam(value = "from", required = false) String fromDay,
+	        @RequestParam(value = "to", required = false) String toDay,
+	        @RequestParam(value = "location", required = false) String locationUuid,
+	        @RequestParam(value = "format", required = false) String format) {
+		if (!Context.isAuthenticated()) {
+			throw new APIAuthenticationException("Log in first");
+		}
+		boolean admin = Context.getAuthenticatedUser().isSuperUser() || Context.hasPrivilege(PRIVILEGE);
+		if (!admin && !Context.hasPrivilege(org.openmrs.module.billing.api.util.PrivilegeConstants.VIEW_BILLS)) {
+			return error(HttpStatus.FORBIDDEN, "The Pay1 reconciliation needs the privilege \"View Cashier Bills\"");
+		}
+		org.openmrs.Location scope;
+		if (admin) {
+			scope = StringUtils.isBlank(locationUuid) ? null
+			        : Context.getLocationService().getLocationByUuid(locationUuid.trim());
+			if (StringUtils.isNotBlank(locationUuid) && scope == null) {
+				return error(HttpStatus.BAD_REQUEST, "No location " + locationUuid);
+			}
+		} else {
+			scope = Context.getUserContext().getLocation();
+			if (scope == null) {
+				return error(HttpStatus.FORBIDDEN, "Log in at your PHC to see its Pay1 reconciliation");
+			}
+		}
+		java.util.TimeZone zone = Pay1Reconciliation.timeZone();
+		String today = Pay1Reconciliation.day(new Date(), zone);
+		Date from = Pay1Reconciliation.startOfDay(StringUtils.defaultIfBlank(fromDay, today), zone);
+		Date toStart = Pay1Reconciliation
+		        .startOfDay(StringUtils.defaultIfBlank(toDay, StringUtils.defaultIfBlank(fromDay, today)), zone);
+		if (from == null || toStart == null) {
+			return error(HttpStatus.BAD_REQUEST, "Dates must look like 2026-12-06");
+		}
+		if (toStart.before(from)) {
+			return error(HttpStatus.BAD_REQUEST, "\"To\" is before \"From\"");
+		}
+		Date to = Pay1Reconciliation.plusDays(toStart, 1, zone);
+		if (to.getTime() - from.getTime() > Pay1Reconciliation.MAX_DAYS * 24L * 3600 * 1000 + 3600 * 1000) {
+			return error(HttpStatus.BAD_REQUEST, "Choose at most " + Pay1Reconciliation.MAX_DAYS + " days");
+		}
+		Map<String, Object> report = Pay1Reconciliation.build(from, to, scope, zone);
+		report.put("limitedToLoginLocation", !admin);
+		if ("csv".equalsIgnoreCase(StringUtils.trim(format))) {
+			org.springframework.http.HttpHeaders h = new org.springframework.http.HttpHeaders();
+			h.set("Content-Type", "text/csv; charset=UTF-8");
+			String name = "pay1-reconciliation-" + report.get("from") + "-to-" + report.get("to")
+			        + (scope == null ? "" : "-" + scope.getName().replaceAll("[^A-Za-z0-9]+", "-")) + ".csv";
+			h.set("Content-Disposition", "attachment; filename=\"" + name + "\"");
+			h.set("Cache-Control", "no-store");
+			return new ResponseEntity<Object>(
+			        Pay1Reconciliation.csv(report).getBytes(java.nio.charset.StandardCharsets.UTF_8), h, HttpStatus.OK);
+		}
+		return new ResponseEntity<Object>(report, HttpStatus.OK);
+	}
+	
+	/**
+	 * QA test mode only: a simulated patient action on Pay1 ("pay", "reverse", "wrongAmount"), followed
+	 * by the payment notice Pay1 would send, so the whole confirmation path runs as with the real Pay1.
+	 */
+	@RequestMapping(value = "/simulate", method = RequestMethod.POST)
+	@ResponseBody
+	public ResponseEntity<Object> simulate(@RequestBody Map<String, Object> body) {
+		ResponseEntity<Object> denied = checkAccess();
+		if (denied != null) {
+			return denied;
+		}
+		if (!Pay1Simulator.isOn()) {
+			return error(HttpStatus.BAD_REQUEST, "Only in Pay1 test mode (Connection settings)");
+		}
+		Pay1InvoiceService service = Context.getService(Pay1InvoiceService.class);
+		Pay1Invoice invoice = service.getPay1InvoiceByUuid(str(body.get("invoice")));
+		if (invoice == null) {
+			return error(HttpStatus.NOT_FOUND, "No Pay1 bill " + body.get("invoice"));
+		}
+		String action = StringUtils.defaultIfBlank(str(body.get("action")), "pay");
+		Map<String, Object> atPay1 = Pay1Simulator.simulate(invoice.getInvoiceId(), action);
+		if (atPay1 == null) {
+			return error(HttpStatus.CONFLICT,
+			    "The test-mode Pay1 does not hold this bill (it was sent with the real Pay1, or "
+			            + "before a restart): send a new bill in test mode");
+		}
+		boolean queued = Pay1Callbacks.request(invoice.getInvoiceId());
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("action", action);
+		out.put("atPay1", atPay1);
+		out.put("noticeQueued", queued);
+		out.put("message",
+		    "Simulated on Pay1; Pay1's payment notice was sent to MediHealth. The bill updates within a minute.");
+		return new ResponseEntity<Object>(out, HttpStatus.OK);
+	}
+	
+	private static void setGlobal(String name, String value, String description) {
+		org.openmrs.api.AdministrationService as = Context.getAdministrationService();
+		org.openmrs.GlobalProperty gp = as.getGlobalPropertyObject(name);
+		if (gp == null) {
+			gp = new org.openmrs.GlobalProperty(name, null, description);
+		}
+		gp.setPropertyValue(value);
+		as.saveGlobalProperty(gp);
+	}
+	
+	static Map<String, Object> invoice(Pay1Invoice i) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		Bill b = i.getBill();
+		m.put("uuid", i.getUuid());
+		m.put("invoiceId", i.getInvoiceId());
+		m.put("reference", i.getReference());
+		m.put("status", String.valueOf(i.getStatus()));
+		m.put("amount", i.getAmount());
+		m.put("customerId", i.getCustomerId());
+		m.put("customerPhone", i.getCustomerPhone());
+		m.put("attempts", i.getAttempts());
+		m.put("lastError", i.getLastError());
+		m.put("dateCreated", i.getDateCreated());
+		m.put("dateSent", i.getDateSent());
+		m.put("dateLastChecked", i.getDateLastChecked());
+		m.put("datePaid", i.getDatePaid());
+		m.put("paymentMethod", i.getPaymentMethod());
+		m.put("paymentReference", i.getPaymentReference());
+		m.put("bill", b == null ? null : b.getUuid());
+		m.put("receiptNumber", b == null ? null : b.getReceiptNumber());
+		m.put("billStatus", b == null ? null : String.valueOf(b.getStatus()));
+		m.put("billTotal", b == null ? null : b.getTotal());
+		m.put("patient",
+		    b != null && b.getPatient() != null && b.getPatient().getPersonName() != null
+		            ? b.getPatient().getPersonName().getFullName()
+		            : null);
+		m.put("cashPoint", b != null && b.getCashPoint() != null ? b.getCashPoint().getName() : null);
+		PaymentMode mode = b == null ? null : Pay1Visits.paymentModeOf(b);
+		m.put("visitPaymentMethod", mode == null ? null : mode.getName());
+		return m;
+	}
+	
+	private static Map<String, Object> describe(Pay1Sending s) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("autoSend", s.isAutoSend());
+		m.put("sendFrom",
+		    s.getSendFrom() == null ? null : new SimpleDateFormat(Pay1Sending.DATE_FORMAT).format(s.getSendFrom()));
+		m.put("delayMinutes", s.getDelayMinutes());
+		m.put("callbackUrl", Pay1Sending.callbackUrl());
+		m.put("expiryDays", s.getExpiryDays());
+		return m;
 	}
 	
 	private static Map<String, String> strings(Map<String, Object> in) {

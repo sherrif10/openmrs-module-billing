@@ -21,6 +21,7 @@
 		<aware_of_module>org.openmrs.module.appframework</aware_of_module>
 		<aware_of_module>org.openmrs.module.providermanagement</aware_of_module>
 		<aware_of_module version="1.7">org.openmrs.module.uicommons</aware_of_module>
+		<aware_of_module>org.openmrs.module.legacyui</aware_of_module>
 	</aware_of_modules>
 
 	<require_modules>
@@ -161,6 +162,11 @@
 
 
 	<!-- Extensions -->
+	<!-- MediHealth: Administration > Pay1 (legacy UI) -->
+	<extension>
+		<point>org.openmrs.admin.list</point>
+		<class>${project.parent.groupId}.${project.parent.artifactId}.web.legacyweb.extension.Pay1AdminList</class>
+	</extension>
 	<!--	<extension>-->
 	<!--		<point>org.openmrs.admin.list</point>-->
 	<!--		<class>org.openmrs.module.billing.html.extension.cashier.AdminList</class>-->

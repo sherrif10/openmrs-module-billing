@@ -32,10 +32,10 @@ public class Pay1BillBuilder {
 	/** MediHealth ID, the patient number printed on cards. */
 	static final String MEDIHEALTH_ID_TYPE = "05a29f94-c0ed-11e2-94be-8c13b969e334";
 	
-	static final String PHONE_ATTRIBUTE = "Telephone Number";
+	public static final String PHONE_ATTRIBUTE = "Telephone Number";
 	
 	/** Children usually have no phone of their own: use the next of kin's. */
-	static final String NEXT_OF_KIN_PHONE_ATTRIBUTE = "Next of Kin Phone";
+	public static final String NEXT_OF_KIN_PHONE_ATTRIBUTE = "Next of Kin Phone";
 	
 	public static final String INVOICE_PREFIX = "MH-";
 	
@@ -80,15 +80,18 @@ public class Pay1BillBuilder {
 		Patient patient = bill.getPatient();
 		Location phc = bill.getCashPoint() != null ? bill.getCashPoint().getLocation() : null;
 		String terminal = mapping.terminalFor(phc);
+		String billerId = StringUtils.defaultIfBlank(mapping.billerFor(phc), settings.getBillerId());
 		String customerId = medihealthId(patient);
 		
-		if (StringUtils.isBlank(settings.getBillerId())) {
-			b.problems.add("The Pay1 Biller ID is not set (Connection settings)");
+		if (StringUtils.isBlank(billerId)) {
+			b.problems.add("No Pay1 Biller ID for " + (phc != null ? phc.getName() : "this PHC")
+			        + " (set the facility's Biller ID, or the general one in Connection settings)");
 		}
 		if (bill.getCashPoint() == null) {
 			b.problems.add("The bill has no cash point, so its PHC is unknown");
 		} else if (terminal == null) {
-			b.problems.add("No Pay1 terminal ID for " + (phc != null ? phc.getName() : bill.getCashPoint().getName()));
+			b.warnings.add("No Pay1 terminal ID for " + (phc != null ? phc.getName() : bill.getCashPoint().getName())
+			        + " (optional for Pay1; sent without one)");
 		}
 		if (customerId == null) {
 			b.warnings.add("The patient has no MediHealth ID; the patient's system ID is sent instead");
@@ -147,9 +150,9 @@ public class Pay1BillBuilder {
 			b.warnings.add("No telephone number for the patient or the next of kin");
 		}
 		
-		b.body.put("billerID", settings.getBillerId());
+		b.body.put("billerID", billerId);
 		b.body.put("paymentType", "INVOICE");
-		b.body.put("callbackUrl", "");
+		b.body.put("callbackUrl", StringUtils.defaultString(Pay1Sending.callbackUrl()));
 		b.body.put("customerID", customerId);
 		b.body.put("narrative", "MediHealth bill " + StringUtils.defaultString(bill.getReceiptNumber())
 		        + (bill.getCashPoint() != null ? " - " + bill.getCashPoint().getName() : ""));
@@ -195,7 +198,7 @@ public class Pay1BillBuilder {
 		return s != null && s.getServiceType() != null ? s.getServiceType().getDisplayString() : "no service type";
 	}
 	
-	static String medihealthId(Patient patient) {
+	public static String medihealthId(Patient patient) {
 		if (patient == null) {
 			return null;
 		}
@@ -204,27 +207,38 @@ public class Pay1BillBuilder {
 		return id != null ? StringUtils.trimToNull(id.getIdentifier()) : null;
 	}
 	
-	static String phone(Patient patient) {
+	public static String phone(Patient patient) {
+		String type = phoneType(patient);
+		return type == null ? "" : digits(patient.getAttribute(type));
+	}
+	
+	/**
+	 * Which phone the bill goes to Pay1 with: {@link #PHONE_ATTRIBUTE},
+	 * {@link #NEXT_OF_KIN_PHONE_ATTRIBUTE} or null when the patient has neither.
+	 */
+	public static String phoneType(Patient patient) {
 		if (patient == null) {
-			return "";
+			return null;
 		}
 		for (String type : new String[] { PHONE_ATTRIBUTE, NEXT_OF_KIN_PHONE_ATTRIBUTE }) {
-			PersonAttribute a = patient.getAttribute(type);
-			String digits = a == null ? "" : StringUtils.defaultString(a.getValue()).replaceAll("[^0-9+]", "");
-			if (!digits.isEmpty()) {
-				return digits;
+			if (!digits(patient.getAttribute(type)).isEmpty()) {
+				return type;
 			}
 		}
-		return "";
+		return null;
 	}
 	
+	private static String digits(PersonAttribute a) {
+		return a == null ? "" : StringUtils.defaultString(a.getValue()).replaceAll("[^0-9+]", "");
+	}
+	
+	/** Naira with two decimals, as Pay1 expects (e.g. "52.50"). */
 	static String plain(BigDecimal v) {
-		return v.stripTrailingZeros().toPlainString();
+		return v.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString();
 	}
 	
-	/** Whole amounts as integers (Pay1's examples use 100, not 100.00). */
+	/** Naira with two decimals, as Pay1 expects (JSON number 52.50). */
 	static Object number(BigDecimal v) {
-		BigDecimal s = v.stripTrailingZeros();
-		return s.scale() <= 0 ? (Object) s.longValueExact() : s;
+		return v.setScale(2, java.math.RoundingMode.HALF_UP);
 	}
 }

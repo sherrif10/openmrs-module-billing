@@ -40,6 +40,14 @@
 			<scope>provided</scope>
 		</dependency>
 
+		<!-- MediHealth: legacy UI Administration section for Pay1 (AdministrationSectionExt) -->
+		<dependency>
+			<groupId>org.openmrs.module</groupId>
+			<artifactId>legacyui-omod</artifactId>
+			<version>1.23.0</version>
+			<scope>provided</scope>
+		</dependency>
+
 		<!-- End OpenMRS core -->
 
 		<!-- Begin OpenMRS modules -->
