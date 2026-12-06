@@ -22,9 +22,12 @@ import org.openmrs.customdatatype.CustomValueDescriptor;
 // @formatter:off
 /**
  * Base class for {@link org.openmrs.OpenmrsMetadata} models that can be customized.
- * @param <TAttribute> The model attribute class.
+ * @param <TAttribute> The model attribute class. Its first bound is a plain class
+ * (OpenmrsObject) so that core's RequiredDataAdvice can tell that {@code attributes} is a
+ * collection of OpenMRS objects; with only the generic bound it throws "Don't know how to
+ * handle: ParameterizedTypeImpl" and every payment saved through REST fails.
  */
-public abstract class BaseCustomizableData<TAttribute extends IAttribute<?, ?>>
+public abstract class BaseCustomizableData<TAttribute extends org.openmrs.OpenmrsObject & IAttribute<?, ?>>
 		extends BaseSerializableOpenmrsData
 		implements ICustomizable<TAttribute> {
 // @formatter:on
