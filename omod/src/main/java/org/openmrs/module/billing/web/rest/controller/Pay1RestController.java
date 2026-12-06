@@ -21,6 +21,7 @@ import org.openmrs.module.billing.pay1.Pay1Callbacks;
 import org.openmrs.module.billing.pay1.Pay1Checker;
 import org.openmrs.module.billing.pay1.Pay1Client;
 import org.openmrs.module.billing.pay1.Pay1Mapping;
+import org.openmrs.module.billing.pay1.Pay1Reconciliation;
 import org.openmrs.module.billing.pay1.Pay1Sender;
 import org.openmrs.module.billing.pay1.Pay1Sending;
 import org.openmrs.module.billing.pay1.Pay1Simulator;
@@ -42,6 +43,7 @@ import org.springframework.web.bind.annotation.ResponseBody;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -69,6 +71,8 @@ import java.util.Map;
  * a check; the bill is marked paid only after Pay1 itself confirms it.</li>
  * <li>GET /ws/rest/v1/billing/api/pay1/status ?bill= | ?patient= : Pay1 payment status for staff
  * screens (privilege "View Cashier Bills", not admin)</li>
+ * <li>GET /ws/rest/v1/billing/api/pay1/reconciliation ?from=&amp;to=&amp;location=&amp;format=csv :
+ * Pay1 reconciliation (admin: all PHCs; "View Cashier Bills": the login PHC only)</li>
  * </ul>
  */
 @Controller
@@ -600,6 +604,68 @@ public class Pay1RestController extends BaseRestController {
 			out.add(m);
 		}
 		return new ResponseEntity<Object>(out, HttpStatus.OK);
+	}
+	
+	/**
+	 * Pay1 reconciliation for a period (days in the report time zone, "to" included): what Pay1 says
+	 * was paid against the Pay1 payments on MediHealth bills, per PHC, with every difference.
+	 * Administrators see every PHC (or the one asked for); other staff with "View Cashier Bills" see
+	 * only the PHC they logged in at. format=csv downloads it.
+	 */
+	@RequestMapping(value = "/reconciliation", method = RequestMethod.GET)
+	@ResponseBody
+	public ResponseEntity<Object> reconciliation(@RequestParam(value = "from", required = false) String fromDay,
+	        @RequestParam(value = "to", required = false) String toDay,
+	        @RequestParam(value = "location", required = false) String locationUuid,
+	        @RequestParam(value = "format", required = false) String format) {
+		if (!Context.isAuthenticated()) {
+			throw new APIAuthenticationException("Log in first");
+		}
+		boolean admin = Context.getAuthenticatedUser().isSuperUser() || Context.hasPrivilege(PRIVILEGE);
+		if (!admin && !Context.hasPrivilege(org.openmrs.module.billing.api.util.PrivilegeConstants.VIEW_BILLS)) {
+			return error(HttpStatus.FORBIDDEN, "The Pay1 reconciliation needs the privilege \"View Cashier Bills\"");
+		}
+		org.openmrs.Location scope;
+		if (admin) {
+			scope = StringUtils.isBlank(locationUuid) ? null
+			        : Context.getLocationService().getLocationByUuid(locationUuid.trim());
+			if (StringUtils.isNotBlank(locationUuid) && scope == null) {
+				return error(HttpStatus.BAD_REQUEST, "No location " + locationUuid);
+			}
+		} else {
+			scope = Context.getUserContext().getLocation();
+			if (scope == null) {
+				return error(HttpStatus.FORBIDDEN, "Log in at your PHC to see its Pay1 reconciliation");
+			}
+		}
+		java.util.TimeZone zone = Pay1Reconciliation.timeZone();
+		String today = Pay1Reconciliation.day(new Date(), zone);
+		Date from = Pay1Reconciliation.startOfDay(StringUtils.defaultIfBlank(fromDay, today), zone);
+		Date toStart = Pay1Reconciliation
+		        .startOfDay(StringUtils.defaultIfBlank(toDay, StringUtils.defaultIfBlank(fromDay, today)), zone);
+		if (from == null || toStart == null) {
+			return error(HttpStatus.BAD_REQUEST, "Dates must look like 2026-12-06");
+		}
+		if (toStart.before(from)) {
+			return error(HttpStatus.BAD_REQUEST, "\"To\" is before \"From\"");
+		}
+		Date to = Pay1Reconciliation.plusDays(toStart, 1, zone);
+		if (to.getTime() - from.getTime() > Pay1Reconciliation.MAX_DAYS * 24L * 3600 * 1000 + 3600 * 1000) {
+			return error(HttpStatus.BAD_REQUEST, "Choose at most " + Pay1Reconciliation.MAX_DAYS + " days");
+		}
+		Map<String, Object> report = Pay1Reconciliation.build(from, to, scope, zone);
+		report.put("limitedToLoginLocation", !admin);
+		if ("csv".equalsIgnoreCase(StringUtils.trim(format))) {
+			org.springframework.http.HttpHeaders h = new org.springframework.http.HttpHeaders();
+			h.set("Content-Type", "text/csv; charset=UTF-8");
+			String name = "pay1-reconciliation-" + report.get("from") + "-to-" + report.get("to")
+			        + (scope == null ? "" : "-" + scope.getName().replaceAll("[^A-Za-z0-9]+", "-")) + ".csv";
+			h.set("Content-Disposition", "attachment; filename=\"" + name + "\"");
+			h.set("Cache-Control", "no-store");
+			return new ResponseEntity<Object>(
+			        Pay1Reconciliation.csv(report).getBytes(java.nio.charset.StandardCharsets.UTF_8), h, HttpStatus.OK);
+		}
+		return new ResponseEntity<Object>(report, HttpStatus.OK);
 	}
 	
 	/**

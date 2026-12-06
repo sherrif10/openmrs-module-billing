@@ -5,6 +5,7 @@ import org.openmrs.api.OpenmrsService;
 import org.openmrs.module.billing.api.model.Bill;
 import org.openmrs.module.billing.api.model.Pay1Invoice;
 import org.openmrs.module.billing.api.model.Pay1InvoiceStatus;
+import org.openmrs.module.billing.api.model.Payment;
 import org.openmrs.module.billing.api.util.PrivilegeConstants;
 
 import java.util.Date;
@@ -49,4 +50,14 @@ public interface Pay1InvoiceService extends OpenmrsService {
 	@Authorized({ PrivilegeConstants.VIEW_BILLS })
 	List<Bill> getBillsToSend(Date createdFrom, Date createdBefore, String visitAttributeType, String paymentModeUuid,
 	        int limit);
+	
+	/** Bills sent to Pay1 or paid on Pay1 between the two dates (from inclusive, to exclusive). */
+	@Authorized({ PrivilegeConstants.VIEW_BILLS })
+	List<Pay1Invoice> getPay1InvoicesInPeriod(Date from, Date to, int limit);
+	
+	/**
+	 * Payments of the given payment mode recorded between the two dates (from inclusive, to exclusive).
+	 */
+	@Authorized({ PrivilegeConstants.VIEW_BILLS })
+	List<Payment> getPaymentsByMode(String paymentModeUuid, Date from, Date to, int limit);
 }

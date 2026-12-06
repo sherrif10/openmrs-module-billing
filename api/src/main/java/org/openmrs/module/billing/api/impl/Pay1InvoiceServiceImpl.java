@@ -6,6 +6,7 @@ import org.openmrs.module.billing.api.db.Pay1InvoiceDAO;
 import org.openmrs.module.billing.api.model.Bill;
 import org.openmrs.module.billing.api.model.Pay1Invoice;
 import org.openmrs.module.billing.api.model.Pay1InvoiceStatus;
+import org.openmrs.module.billing.api.model.Payment;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Date;
@@ -66,5 +67,17 @@ public class Pay1InvoiceServiceImpl extends BaseOpenmrsService implements Pay1In
 	public List<Bill> getBillsToSend(Date createdFrom, Date createdBefore, String visitAttributeType, String paymentModeUuid,
 	        int limit) {
 		return dao.getBillsToSend(createdFrom, createdBefore, visitAttributeType, paymentModeUuid, limit);
+	}
+	
+	@Override
+	@Transactional(readOnly = true)
+	public List<Pay1Invoice> getPay1InvoicesInPeriod(Date from, Date to, int limit) {
+		return dao.getInvoicesInPeriod(from, to, limit);
+	}
+	
+	@Override
+	@Transactional(readOnly = true)
+	public List<Payment> getPaymentsByMode(String paymentModeUuid, Date from, Date to, int limit) {
+		return dao.getPaymentsByMode(paymentModeUuid, from, to, limit);
 	}
 }
