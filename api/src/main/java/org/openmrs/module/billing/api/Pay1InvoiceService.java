@@ -27,6 +27,15 @@ public interface Pay1InvoiceService extends OpenmrsService {
 	@Authorized({ PrivilegeConstants.VIEW_BILLS })
 	Pay1Invoice getPay1InvoiceByInvoiceId(String invoiceId);
 	
+	@Authorized({ PrivilegeConstants.VIEW_BILLS })
+	Pay1Invoice getPay1InvoiceByReference(String reference);
+	
+	/**
+	 * PENDING invoices not checked with Pay1 since the given time, never-checked first.
+	 */
+	@Authorized({ PrivilegeConstants.VIEW_BILLS })
+	List<Pay1Invoice> getPay1InvoicesToCheck(Date checkedBefore, int limit);
+	
 	/**
 	 * Newest first; status and since are optional.
 	 */

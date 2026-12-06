@@ -4,6 +4,8 @@ import org.apache.commons.lang3.time.DateUtils;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.billing.api.Pay1InvoiceService;
 import org.openmrs.module.billing.api.model.Bill;
+import org.openmrs.module.billing.api.model.Pay1Invoice;
+import org.openmrs.module.billing.api.model.Pay1InvoiceStatus;
 import org.openmrs.scheduler.tasks.AbstractTask;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,6 +33,7 @@ public class Pay1SyncTask extends AbstractTask {
 			startExecuting();
 			try {
 				sendNewBills();
+				checkPayments();
 			}
 			catch (Exception e) {
 				log.error("Pay1 sync failed", e);
@@ -38,6 +41,39 @@ public class Pay1SyncTask extends AbstractTask {
 			finally {
 				stopExecuting();
 			}
+		}
+	}
+	
+	/**
+	 * Step 4: references named in Pay1 callbacks are checked first; then every PENDING Pay1 bill not
+	 * checked in the last minute (so a missed callback costs at most a minute or two).
+	 */
+	void checkPayments() {
+		if (Pay1Settings.load().problem() != null) {
+			return;
+		}
+		Pay1InvoiceService service = Context.getService(Pay1InvoiceService.class);
+		Pay1Checker checker = new Pay1Checker();
+		for (String ref : Pay1Callbacks.take(BATCH)) {
+			Pay1Invoice invoice = service.getPay1InvoiceByInvoiceId(ref);
+			if (invoice == null) {
+				invoice = service.getPay1InvoiceByReference(ref);
+			}
+			if (invoice != null && invoice.getStatus() == Pay1InvoiceStatus.PENDING) {
+				safely(checker, invoice);
+			}
+		}
+		for (Pay1Invoice invoice : service.getPay1InvoicesToCheck(DateUtils.addSeconds(new Date(), -55), BATCH)) {
+			safely(checker, invoice);
+		}
+	}
+	
+	private static void safely(Pay1Checker checker, Pay1Invoice invoice) {
+		try {
+			checker.check(invoice);
+		}
+		catch (Exception e) {
+			log.error("Could not check Pay1 invoice " + invoice.getInvoiceId(), e);
 		}
 	}
 	

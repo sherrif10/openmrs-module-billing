@@ -122,6 +122,7 @@
         <div><label class="check"><input type="checkbox" id="autoSend"> Send new bills to Pay1 automatically</label></div>
         <div><label for="sendFrom">Send bills created from</label><input id="sendFrom" type="datetime-local"></div>
         <div><label for="delayMinutes">Wait before sending (minutes; time to correct a bill)</label><input id="delayMinutes" type="number" min="0" max="120"></div>
+        <div style="grid-column:1/-1"><label for="callbackUrl">Pay1 callback address (give it to Pay1; they call it when a patient pays. MediHealth also checks every minute by itself)</label><input id="callbackUrl" spellcheck="false" placeholder="https://…/medihealth/ws/rest/v1/billing/api/pay1/callback"></div>
       </div>
       <div class="row"><button id="saveSendBtn">Save sending settings</button></div>
       <div id="sendMsg" class="msg"></div>
@@ -333,11 +334,12 @@
     call('GET', '/sending').then(function (s) {
       $('autoSend').checked = !!s.autoSend; $('delayMinutes').value = s.delayMinutes;
       $('sendFrom').value = s.sendFrom ? s.sendFrom.replace(' ', 'T') : '';
+      $('callbackUrl').value = s.callbackUrl || (location.origin + '/medihealth/ws/rest/v1/billing/api/pay1/callback');
     }).catch(function (e) { fail(e, $('sendMsg')); });
   }
   $('saveSendBtn').onclick = function () {
     $('saveSendBtn').disabled = true; $('sendMsg').textContent = '';
-    call('POST', '/sending', { autoSend: $('autoSend').checked, sendFrom: $('sendFrom').value || null, delayMinutes: $('delayMinutes').value })
+    call('POST', '/sending', { autoSend: $('autoSend').checked, sendFrom: $('sendFrom').value || null, delayMinutes: $('delayMinutes').value, callbackUrl: $('callbackUrl').value || null })
       .then(function (s) {
         $('sendFrom').value = s.sendFrom ? s.sendFrom.replace(' ', 'T') : '';
         $('sendMsg').className = 'msg ok';
@@ -348,14 +350,26 @@
     $('invMsg').textContent = '';
     call('GET', '/invoices?limit=100&status=' + encodeURIComponent($('invStatus').value)).then(function (list) {
       if (!list.length) { $('invTable').classList.add('hidden'); $('invMsg').className = 'msg'; $('invMsg').textContent = 'No bills sent to Pay1 yet.'; return; }
-      $('invTable').innerHTML = '<thead><tr><th>Receipt</th><th>Patient</th><th>Cash point</th><th class="num">Amount (₦)</th><th>Pay1 status</th><th>Pay1 reference</th><th>Sent</th><th></th></tr></thead><tbody>' +
+      $('invTable').innerHTML = '<thead><tr><th>Receipt</th><th>Patient</th><th>Cash point</th><th class="num">Amount (₦)</th><th>Pay1 status</th><th>Pay1 reference</th><th>Sent</th><th>Paid</th><th></th></tr></thead><tbody>' +
         list.map(function (i) {
           return '<tr><td>' + esc(i.receiptNumber) + '</td><td>' + esc(i.patient) + '</td><td>' + esc(i.cashPoint) + '</td><td class="num">' + money(i.amount) +
             '</td><td><span class="pill ' + esc(i.status) + '">' + esc(i.status) + '</span>' + (i.lastError ? '<div class="small" style="color:var(--bad)">' + esc(i.lastError) + '</div>' : '') +
-            '</td><td>' + esc(i.reference || '–') + '</td><td class="small">' + esc(when(i.dateSent)) + '</td><td>' +
-            (i.status === 'FAILED' ? '<button class="secondary resend" data-bill="' + esc(i.bill) + '">Send again</button>' : '') + '</td></tr>';
+            '</td><td>' + esc(i.reference || '–') + '</td><td class="small">' + esc(when(i.dateSent)) + '</td><td class="small">' +
+            (i.datePaid ? esc(when(i.datePaid)) + '<div>' + esc([i.paymentMethod, i.paymentReference].filter(Boolean).join(' · ')) + '</div>' : (i.status === 'PENDING' ? 'waiting' + (i.dateLastChecked ? '<div>checked ' + esc(when(i.dateLastChecked)) + '</div>' : '') : '')) + '</td><td>' +
+            (i.status === 'FAILED' ? '<button class="secondary resend" data-bill="' + esc(i.bill) + '">Send again</button>' : '') +
+            (i.status === 'PENDING' ? '<button class="secondary checknow" data-inv="' + esc(i.uuid) + '">Check now</button>' : '') + '</td></tr>';
         }).join('') + '</tbody>';
       $('invTable').classList.remove('hidden');
+      document.querySelectorAll('button.checknow').forEach(function (b) {
+        b.onclick = function () {
+          b.disabled = true; $('invMsg').className = 'msg'; $('invMsg').textContent = 'Asking Pay1…';
+          call('POST', '/check', { invoice: b.getAttribute('data-inv') }).then(function (i) {
+            $('invMsg').className = 'msg ' + (i.lastError ? 'bad' : 'ok');
+            $('invMsg').textContent = i.invoiceId + ': ' + i.status + (i.status === 'COMPLETED' ? ', paid ' + when(i.datePaid) + ' (bill now ' + i.billStatus + ')' : '') + (i.lastError ? ' - ' + i.lastError : '');
+            loadInvoices();
+          }).catch(function (e) { fail(e, $('invMsg')); b.disabled = false; });
+        };
+      });
       document.querySelectorAll('button.resend').forEach(function (b) {
         b.onclick = function () { b.disabled = true; sendBill(b.getAttribute('data-bill'), $('invMsg')).then(loadInvoices); };
       });

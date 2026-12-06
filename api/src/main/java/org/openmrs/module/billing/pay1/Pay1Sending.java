@@ -23,6 +23,19 @@ public class Pay1Sending {
 	
 	public static final String DATE_FORMAT = "yyyy-MM-dd HH:mm";
 	
+	/** Global property: the public address Pay1 calls when a bill is paid (our callback endpoint). */
+	public static final String CALLBACK_URL = "billing.pay1.callbackUrl";
+	
+	public static String callbackUrl() {
+		String url = StringUtils.trimToNull(Context.getAdministrationService().getGlobalProperty(CALLBACK_URL));
+		return url != null && url.toLowerCase().startsWith("https://") ? url : null;
+	}
+	
+	public static void saveCallbackUrl(String url) {
+		set(CALLBACK_URL, url,
+		    "MediHealth: public https address Pay1 calls when a bill is paid, e.g. https://<server>/medihealth/ws/rest/v1/billing/api/pay1/callback");
+	}
+	
 	static final int DEFAULT_DELAY = 2;
 	
 	private boolean autoSend;

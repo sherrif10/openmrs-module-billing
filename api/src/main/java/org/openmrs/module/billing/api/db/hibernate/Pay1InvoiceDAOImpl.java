@@ -41,6 +41,24 @@ public class Pay1InvoiceDAOImpl implements Pay1InvoiceDAO {
 	}
 	
 	@Override
+	public Pay1Invoice getByReference(String reference) {
+		return one("from Pay1Invoice where reference = :v and voided = false", reference);
+	}
+	
+	/** PENDING invoices not checked since the given time (never checked first), oldest check first. */
+	@Override
+	public List<Pay1Invoice> getInvoicesToCheck(Date checkedBefore, int limit) {
+		return sessionFactory.getCurrentSession()
+		        .createQuery(
+		            "from Pay1Invoice where voided = false and status = :pending"
+		                    + " and (dateLastChecked is null or dateLastChecked < :before)"
+		                    + " order by case when dateLastChecked is null then 0 else 1 end, dateLastChecked",
+		            Pay1Invoice.class)
+		        .setParameter("pending", Pay1InvoiceStatus.PENDING).setParameter("before", checkedBefore)
+		        .setMaxResults(limit).list();
+	}
+	
+	@Override
 	public List<Pay1Invoice> getInvoices(Pay1InvoiceStatus status, Date since, int limit) {
 		StringBuilder hql = new StringBuilder("from Pay1Invoice where voided = false");
 		if (status != null) {

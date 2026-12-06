@@ -149,7 +149,7 @@ public class Pay1BillBuilder {
 		
 		b.body.put("billerID", settings.getBillerId());
 		b.body.put("paymentType", "INVOICE");
-		b.body.put("callbackUrl", "");
+		b.body.put("callbackUrl", StringUtils.defaultString(Pay1Sending.callbackUrl()));
 		b.body.put("customerID", customerId);
 		b.body.put("narrative", "MediHealth bill " + StringUtils.defaultString(bill.getReceiptNumber())
 		        + (bill.getCashPoint() != null ? " - " + bill.getCashPoint().getName() : ""));
