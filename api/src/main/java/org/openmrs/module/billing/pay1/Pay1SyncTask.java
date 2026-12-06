@@ -45,8 +45,9 @@ public class Pay1SyncTask extends AbstractTask {
 	}
 	
 	/**
-	 * Step 4: references named in Pay1 callbacks are checked first; then every PENDING Pay1 bill not
-	 * checked in the last minute (so a missed callback costs at most a minute or two).
+	 * Step 4: references named in Pay1 callbacks are checked first (paid bills too, so a reversal is
+	 * noticed); then every PENDING Pay1 bill not checked in the last minute (so a missed callback costs
+	 * at most a minute or two).
 	 */
 	void checkPayments() {
 		if (Pay1Settings.load().problem() != null) {
@@ -59,8 +60,9 @@ public class Pay1SyncTask extends AbstractTask {
 			if (invoice == null) {
 				invoice = service.getPay1InvoiceByReference(ref);
 			}
-			if (invoice != null && (invoice.getStatus() == Pay1InvoiceStatus.PENDING
-			        || invoice.getStatus() == Pay1InvoiceStatus.EXPIRED)) {
+			// COMPLETED too: that is how Pay1 tells us about a reversal of a paid bill
+			if (invoice != null && invoice.getStatus() != Pay1InvoiceStatus.REVERSED
+			        && invoice.getStatus() != Pay1InvoiceStatus.FAILED) {
 				safely(checker, invoice);
 			}
 		}
