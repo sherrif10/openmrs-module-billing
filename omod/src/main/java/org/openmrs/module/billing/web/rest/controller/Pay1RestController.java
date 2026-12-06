@@ -23,6 +23,7 @@ import org.openmrs.module.billing.pay1.Pay1Client;
 import org.openmrs.module.billing.pay1.Pay1Mapping;
 import org.openmrs.module.billing.pay1.Pay1Sender;
 import org.openmrs.module.billing.pay1.Pay1Sending;
+import org.openmrs.module.billing.pay1.Pay1Simulator;
 import org.openmrs.module.billing.pay1.Pay1Visits;
 import org.openmrs.module.billing.api.model.PaymentMode;
 import org.openmrs.module.billing.pay1.Pay1Settings;
@@ -103,6 +104,10 @@ public class Pay1RestController extends BaseRestController {
 		toSave.setBillerId(s.getBillerId());
 		toSave.setPassword(str(body.get("password")));
 		toSave.save();
+		if (body.containsKey("testMode")) {
+			setGlobal(Pay1Simulator.TEST_MODE, String.valueOf(Boolean.parseBoolean(String.valueOf(body.get("testMode")))),
+			    "MediHealth: true = Pay1 TEST MODE (QA only): Pay1 calls are simulated, nothing reaches Pay1");
+		}
 		return new ResponseEntity<Object>(describe(Pay1Settings.load()), HttpStatus.OK);
 	}
 	
@@ -191,6 +196,7 @@ public class Pay1RestController extends BaseRestController {
 		out.put("passwordSaved", StringUtils.isNotBlank(s.getPassword()));
 		out.put("merchant", s.merchantCode());
 		out.put("problem", s.problem());
+		out.put("testMode", Pay1Simulator.isOn());
 		return out;
 	}
 	
@@ -588,6 +594,52 @@ public class Pay1RestController extends BaseRestController {
 			out.add(m);
 		}
 		return new ResponseEntity<Object>(out, HttpStatus.OK);
+	}
+	
+	/**
+	 * QA test mode only: a simulated patient action on Pay1 ("pay", "reverse", "wrongAmount"), followed
+	 * by the payment notice Pay1 would send, so the whole confirmation path runs as with the real Pay1.
+	 */
+	@RequestMapping(value = "/simulate", method = RequestMethod.POST)
+	@ResponseBody
+	public ResponseEntity<Object> simulate(@RequestBody Map<String, Object> body) {
+		ResponseEntity<Object> denied = checkAccess();
+		if (denied != null) {
+			return denied;
+		}
+		if (!Pay1Simulator.isOn()) {
+			return error(HttpStatus.BAD_REQUEST, "Only in Pay1 test mode (Connection settings)");
+		}
+		Pay1InvoiceService service = Context.getService(Pay1InvoiceService.class);
+		Pay1Invoice invoice = service.getPay1InvoiceByUuid(str(body.get("invoice")));
+		if (invoice == null) {
+			return error(HttpStatus.NOT_FOUND, "No Pay1 bill " + body.get("invoice"));
+		}
+		String action = StringUtils.defaultIfBlank(str(body.get("action")), "pay");
+		Map<String, Object> atPay1 = Pay1Simulator.simulate(invoice.getInvoiceId(), action);
+		if (atPay1 == null) {
+			return error(HttpStatus.CONFLICT,
+			    "The test-mode Pay1 does not hold this bill (it was sent with the real Pay1, or "
+			            + "before a restart): send a new bill in test mode");
+		}
+		boolean queued = Pay1Callbacks.request(invoice.getInvoiceId());
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("action", action);
+		out.put("atPay1", atPay1);
+		out.put("noticeQueued", queued);
+		out.put("message",
+		    "Simulated on Pay1; Pay1's payment notice was sent to MediHealth. The bill updates within a minute.");
+		return new ResponseEntity<Object>(out, HttpStatus.OK);
+	}
+	
+	private static void setGlobal(String name, String value, String description) {
+		org.openmrs.api.AdministrationService as = Context.getAdministrationService();
+		org.openmrs.GlobalProperty gp = as.getGlobalPropertyObject(name);
+		if (gp == null) {
+			gp = new org.openmrs.GlobalProperty(name, null, description);
+		}
+		gp.setPropertyValue(value);
+		as.saveGlobalProperty(gp);
 	}
 	
 	static Map<String, Object> invoice(Pay1Invoice i) {

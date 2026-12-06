@@ -69,6 +69,10 @@
   <div id="denied" class="card hidden"></div>
 
   <div id="app" class="hidden">
+    <div class="card hidden" id="testBanner" style="border-left:6px solid #f1620e;background:#fff2e8">
+      <b style="color:#b8460b">TEST MODE: Pay1 is simulated.</b>
+      <span class="small">Nothing is sent to Pay1 and no money moves. Use "Simulate patient payment" in "Bills sent to Pay1" to test. QA only: switch it off before real use.</span>
+    </div>
     <div class="card status" id="status">
       <div class="dot"></div>
       <div><b id="statusTitle">Not tested yet</b><span id="statusText">Press "Test connection" to check that MediHealth can reach Pay1.</span></div>
@@ -85,6 +89,7 @@
         <div><label for="password">Password <span id="pwSaved"></span></label><input id="password" type="password" autocomplete="new-password"></div>
       </div>
       <div class="row">
+        <label class="check" style="margin-right:auto"><input type="checkbox" id="testMode"> Test mode: simulated Pay1 (QA only)</label>
         <button id="testBtn">Test connection</button>
         <button id="saveBtn" class="secondary">Save settings</button>
       </div>
@@ -183,7 +188,7 @@
     });
   }
   function typed() {
-    return { baseUrl: $('baseUrl').value, username: $('username').value, billerId: $('billerId').value, password: $('password').value };
+    return { baseUrl: $('baseUrl').value, username: $('username').value, billerId: $('billerId').value, password: $('password').value, testMode: $('testMode').checked };
   }
   function setStatus(kind, title, text) {
     $('status').className = 'card status ' + kind;
@@ -199,6 +204,8 @@
     $('billerId').value = s.billerId || '';
     $('password').value = '';
     $('pwSaved').textContent = s.passwordSaved ? '(saved)' : '(not saved yet)';
+    $('testMode').checked = !!s.testMode; window.__pay1Test = !!s.testMode;
+    $('testBanner').classList.toggle('hidden', !s.testMode);
   }
   function busy(on) { ['testBtn', 'saveBtn', 'lookupBtn'].forEach(function (id) { $(id).disabled = on; }); }
   function fail(e, where) {
@@ -253,6 +260,7 @@
   $('saveBtn').onclick = function () {
     busy(true); $('settingsMsg').textContent = '';
     call('POST', '/settings', typed()).then(function (s) {
+      setTimeout(function () { if (typeof loadInvoices === 'function') loadInvoices(); }, 300);
       fill(s);
       $('settingsMsg').className = 'msg ok';
       $('settingsMsg').textContent = 'Saved.' + (s.problem ? ' Still needed: ' + s.problem + '.' : ' Press "Test connection" to check it.');
@@ -362,9 +370,24 @@
             '</td><td>' + esc(i.reference || '–') + '</td><td class="small">' + esc(when(i.dateSent)) + '</td><td class="small">' +
             (i.datePaid ? esc(when(i.datePaid)) + '<div>' + esc([i.paymentMethod, i.paymentReference].filter(Boolean).join(' · ')) + '</div>' : (i.status === 'PENDING' ? 'waiting' + (i.dateLastChecked ? '<div>checked ' + esc(when(i.dateLastChecked)) + '</div>' : '') : '')) + '</td><td>' +
             (i.status === 'FAILED' ? '<button class="secondary resend" data-bill="' + esc(i.bill) + '">Send again</button>' : '') +
-            (i.status === 'PENDING' ? '<button class="secondary checknow" data-inv="' + esc(i.uuid) + '">Check now</button>' : '') + '</td></tr>';
+            (i.status === 'PENDING' ? '<button class="secondary checknow" data-inv="' + esc(i.uuid) + '">Check now</button>' : '') +
+            (window.__pay1Test && (i.status === 'PENDING' || i.status === 'EXPIRED') ?
+              '<div class="sim" style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap">' +
+              '<button class="secondary simulate" data-inv="' + esc(i.uuid) + '" data-act="pay">Simulate patient payment</button>' +
+              '<button class="secondary simulate" data-inv="' + esc(i.uuid) + '" data-act="reverse">Simulate reversal</button>' +
+              '<button class="secondary simulate" data-inv="' + esc(i.uuid) + '" data-act="wrongAmount">Simulate wrong amount</button></div>' : '') + '</td></tr>';
         }).join('') + '</tbody>';
       $('invTable').classList.remove('hidden');
+      document.querySelectorAll('button.simulate').forEach(function (b) {
+        b.onclick = function () {
+          b.disabled = true; $('invMsg').className = 'msg'; $('invMsg').textContent = 'Simulating on Pay1 (test mode)…';
+          call('POST', '/simulate', { invoice: b.getAttribute('data-inv'), action: b.getAttribute('data-act') }).then(function (r) {
+            $('invMsg').className = 'msg ok';
+            $('invMsg').textContent = r.message + ' Refreshing in 70 seconds…';
+            setTimeout(loadInvoices, 70000);
+          }).catch(function (e) { fail(e, $('invMsg')); b.disabled = false; });
+        };
+      });
       document.querySelectorAll('button.checknow').forEach(function (b) {
         b.onclick = function () {
           b.disabled = true; $('invMsg').className = 'msg'; $('invMsg').textContent = 'Asking Pay1…';
