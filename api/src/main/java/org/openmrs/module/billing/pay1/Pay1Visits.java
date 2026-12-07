@@ -62,7 +62,30 @@ public class Pay1Visits {
 	
 	/** The billing payment mode chosen for the bill's visit, or null. */
 	public static PaymentMode paymentModeOf(Bill bill) {
-		Visit visit = visitOf(bill);
+		return paymentModeOf(visitOf(bill));
+	}
+	
+	/** True when the visit's payment method is Pay1. */
+	public static boolean isPay1Visit(Visit visit) {
+		return PAY1_PAYMENT_MODE_UUID.equals(paymentModeUuidOf(visit));
+	}
+	
+	/** The uuid of the payment mode chosen at Start visit, or null (no lookup). */
+	public static String paymentModeUuidOf(Visit visit) {
+		if (visit == null) {
+			return null;
+		}
+		String type = visitPaymentAttributeType();
+		for (VisitAttribute a : visit.getActiveAttributes()) {
+			if (a.getAttributeType() != null && type.equals(a.getAttributeType().getUuid())) {
+				return StringUtils.trimToNull(a.getValueReference());
+			}
+		}
+		return null;
+	}
+	
+	/** The billing payment mode chosen for the visit, or null. */
+	public static PaymentMode paymentModeOf(Visit visit) {
 		if (visit == null) {
 			return null;
 		}

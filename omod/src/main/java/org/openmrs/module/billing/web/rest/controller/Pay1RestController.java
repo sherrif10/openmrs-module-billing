@@ -607,6 +607,35 @@ public class Pay1RestController extends BaseRestController {
 	}
 	
 	/**
+	 * Pharmacy notifications: bills paid on Pay1 at the PHC the user logged in at (every PHC for a
+	 * superuser logged in nowhere), newest first. since = epoch milliseconds (default: the last 24
+	 * hours, at most 7 days back). Needs "View Cashier Bills".
+	 */
+	@RequestMapping(value = "/paid", method = RequestMethod.GET)
+	@ResponseBody
+	public ResponseEntity<Object> paid(@RequestParam(value = "since", required = false) Long since) {
+		if (!Context.isAuthenticated()) {
+			throw new APIAuthenticationException("Log in first");
+		}
+		if (!Context.hasPrivilege(org.openmrs.module.billing.api.util.PrivilegeConstants.VIEW_BILLS)) {
+			return error(HttpStatus.FORBIDDEN, "Pay1 payment notifications need the privilege \"View Cashier Bills\"");
+		}
+		org.openmrs.Location scope = Context.getUserContext().getLocation();
+		if (scope == null && !Context.getAuthenticatedUser().isSuperUser()) {
+			return error(HttpStatus.FORBIDDEN, "Log in at your PHC to see its Pay1 payments");
+		}
+		long now = System.currentTimeMillis();
+		long earliest = now - 7L * 24 * 3600 * 1000;
+		long from = since == null ? now - 24L * 3600 * 1000 : Math.max(since, earliest);
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("location", scope == null ? null : scope.getName());
+		out.put("since", new Date(from));
+		out.put("serverTime", new Date(now));
+		out.put("payments", org.openmrs.module.billing.pay1.Pay1PaidNotices.since(new Date(from), scope));
+		return new ResponseEntity<Object>(out, HttpStatus.OK);
+	}
+	
+	/**
 	 * Pay1 reconciliation for a period (days in the report time zone, "to" included): what Pay1 says
 	 * was paid against the Pay1 payments on MediHealth bills, per PHC, with every difference.
 	 * Administrators see every PHC (or the one asked for); other staff with "View Cashier Bills" see

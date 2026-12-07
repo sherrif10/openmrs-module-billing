@@ -30,4 +30,6 @@ public interface Pay1InvoiceDAO {
 	List<Pay1Invoice> getInvoicesInPeriod(Date from, Date to, int limit);
 	
 	List<Payment> getPaymentsByMode(String paymentModeUuid, Date from, Date to, int limit);
+	
+	List<Pay1Invoice> getPaidInvoices(Date paidSince, int limit);
 }
