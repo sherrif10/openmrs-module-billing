@@ -45,6 +45,13 @@
 	</advice>
 
 	<globalProperty>
+		<property>${project.parent.artifactId}.pay1.requirePaymentBeforeDispense</property>
+		<defaultValue>true</defaultValue>
+		<description>MediHealth Pay1: on a visit paid with Pay1, priced drugs can be dispensed only after the
+			Pay1 payment is confirmed (bill PAID). false switches this off.</description>
+	</globalProperty>
+
+	<globalProperty>
 		<property>${project.parent.artifactId}.defaultReceiptReportId</property>
 		<description>ID of the default Jasper report to use for generating a receipt on the Bill page</description>
 	</globalProperty>

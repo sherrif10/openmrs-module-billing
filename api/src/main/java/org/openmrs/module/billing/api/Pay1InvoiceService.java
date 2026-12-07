@@ -60,4 +60,8 @@ public interface Pay1InvoiceService extends OpenmrsService {
 	 */
 	@Authorized({ PrivilegeConstants.VIEW_BILLS })
 	List<Payment> getPaymentsByMode(String paymentModeUuid, Date from, Date to, int limit);
+	
+	/** Bills paid on Pay1 since the given time, newest payment first (pharmacy notifications). */
+	@Authorized({ PrivilegeConstants.VIEW_BILLS })
+	List<Pay1Invoice> getPaidPay1Invoices(Date paidSince, int limit);
 }
