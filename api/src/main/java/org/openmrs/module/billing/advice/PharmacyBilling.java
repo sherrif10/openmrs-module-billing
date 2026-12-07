@@ -192,8 +192,8 @@ public class PharmacyBilling {
 	}
 	
 	/**
-	 * Same rule as the automatic bill: the drug's stock item (its price, else purchase price), else its
-	 * billable service.
+	 * The drug's stock item (its price, else purchase price); when the stock item has no price, or there is
+	 * no stock item, the drug's billable service.
 	 */
 	private Priced price(DrugOrder order) {
 		Priced p = new Priced();
@@ -208,7 +208,11 @@ public class PharmacyBilling {
 			} else if (p.stockItem.getPurchasePrice() != null) {
 				p.price = p.stockItem.getPurchasePrice();
 			}
-			return p;
+			if (p.price != null) {
+				return p;
+			}
+			// MediHealth: a stock item without any price falls back to the drug's billable service price,
+			// so prices can be kept in one place (Billable services)
 		}
 		p.service = advice.findDrugService(order);
 		if (p.service != null) {
