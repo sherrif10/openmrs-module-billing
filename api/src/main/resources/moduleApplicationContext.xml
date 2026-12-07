@@ -291,4 +291,7 @@
 		</constructor-arg>
 	</bean>
 
+	<!-- MediHealth Pay1: no drugs handed over on a Pay1 visit before the payment (also for fhir2 saves) -->
+	<bean id="billingPay1DispenseInterceptor" class="org.openmrs.module.billing.pay1.Pay1DispenseInterceptor"/>
+
 </beans>

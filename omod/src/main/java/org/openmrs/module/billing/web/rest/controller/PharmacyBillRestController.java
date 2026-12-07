@@ -62,6 +62,24 @@ public class PharmacyBillRestController extends BaseRestController {
 		out.put("encounter", encounterUuid);
 		out.put("lines", lines);
 		out.put("unbilledTotal", total);
+		// MediHealth Pay1: on a Pay1 visit the drugs are billed at Pick Order and handed over only once paid
+		boolean pay1 = org.openmrs.module.billing.pay1.Pay1Visits.isPay1Visit(encounter.getVisit());
+		out.put("pay1Visit", pay1);
+		out.put("payBeforeDispense", pay1 && org.openmrs.module.billing.pay1.Pay1DispenseGate.enabled());
+		Map<String, Object> bills = new LinkedHashMap<>();
+		org.openmrs.module.billing.api.BillService billService = Context
+		        .getService(org.openmrs.module.billing.api.BillService.class);
+		for (Map<String, Object> line : lines) {
+			Object receipt = line.get("billed");
+			if (receipt != null && !bills.containsKey(receipt)) {
+				org.openmrs.module.billing.api.model.Bill b = billService.getBillByReceiptNumber(receipt.toString());
+				Map<String, Object> state = new LinkedHashMap<>();
+				state.put("billStatus", b == null ? null : String.valueOf(b.getStatus()));
+				state.put("paid", b != null && b.getStatus() == org.openmrs.module.billing.api.model.BillStatus.PAID);
+				bills.put(receipt.toString(), state);
+			}
+		}
+		out.put("bills", bills);
 		return new ResponseEntity<Object>(out, HttpStatus.OK);
 	}
 	

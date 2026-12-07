@@ -80,4 +80,10 @@ public class Pay1InvoiceServiceImpl extends BaseOpenmrsService implements Pay1In
 	public List<Payment> getPaymentsByMode(String paymentModeUuid, Date from, Date to, int limit) {
 		return dao.getPaymentsByMode(paymentModeUuid, from, to, limit);
 	}
+	
+	@Override
+	@Transactional(readOnly = true)
+	public List<Pay1Invoice> getPaidPay1Invoices(Date paidSince, int limit) {
+		return dao.getPaidInvoices(paidSince, limit);
+	}
 }

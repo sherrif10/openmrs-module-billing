@@ -121,6 +121,17 @@ public class Pay1InvoiceDAOImpl implements Pay1InvoiceDAO {
 		        .setParameter("from", from).setParameter("to", to).setMaxResults(limit).list();
 	}
 	
+	/** Bills paid on Pay1 (COMPLETED) since the given time, newest payment first. */
+	@Override
+	public List<Pay1Invoice> getPaidInvoices(Date paidSince, int limit) {
+		return sessionFactory.getCurrentSession()
+		        .createQuery("from Pay1Invoice where voided = false and status = :completed and datePaid >= :since"
+		                + " order by datePaid desc",
+		            Pay1Invoice.class)
+		        .setParameter("completed", Pay1InvoiceStatus.COMPLETED).setParameter("since", paidSince).setMaxResults(limit)
+		        .list();
+	}
+	
 	/** Payments of one payment mode recorded in [from, to), oldest first. */
 	@Override
 	public List<Payment> getPaymentsByMode(String paymentModeUuid, Date from, Date to, int limit) {
