@@ -91,6 +91,10 @@ public class Pay1PaidNotices {
 	/** The drug prescribed (e.g. "Vitamin C Co 500mg") rather than the price list name, when known. */
 	static String itemName(BillLineItem line) {
 		Order o = line.getOrder();
+		if (o != null && !(o instanceof DrugOrder)) {
+			// the line's order is a lazy Hibernate proxy of Order: look at the real object
+			o = org.openmrs.api.db.hibernate.HibernateUtil.getRealObjectFromProxy(o);
+		}
 		if (o instanceof DrugOrder && ((DrugOrder) o).getDrug() != null
 		        && StringUtils.isNotBlank(((DrugOrder) o).getDrug().getName())) {
 			return ((DrugOrder) o).getDrug().getName();
