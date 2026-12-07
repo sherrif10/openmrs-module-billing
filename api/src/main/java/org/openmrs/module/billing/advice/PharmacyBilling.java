@@ -192,8 +192,8 @@ public class PharmacyBilling {
 	}
 	
 	/**
-	 * The drug's stock item (its price, else purchase price); when the stock item has no price, or there is
-	 * no stock item, the drug's billable service.
+	 * The drug's stock item (its price, else purchase price); when the stock item has no price, or
+	 * there is no stock item, the drug's billable service.
 	 */
 	private Priced price(DrugOrder order) {
 		Priced p = new Priced();
