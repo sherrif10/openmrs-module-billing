@@ -60,9 +60,9 @@ public class PriceUnitsRestController extends BaseRestController {
 	@ResponseBody
 	public ResponseEntity<Object> set(@RequestBody Map<String, Object> body) {
 		requireAuthenticated();
-		if (!Context.getAuthenticatedUser().isSuperUser() && !Context.hasPrivilege(MANAGE)) {
-			return error(HttpStatus.FORBIDDEN,
-			    "Only users who manage billable services (" + MANAGE + ") can set the price unit");
+		if (!Context.getAuthenticatedUser().isSuperUser() && !Context.hasPrivilege(MANAGE)
+		        && !Context.hasPrivilege(PharmacyBillRestController.DISPENSE_PRIVILEGE)) {
+			return error(HttpStatus.FORBIDDEN, "Only pharmacy or billing administrators can set the price unit");
 		}
 		BillableService service = Context.getService(BillableServiceService.class)
 		        .getBillableServiceByUuid(String.valueOf(body.get("service")));
