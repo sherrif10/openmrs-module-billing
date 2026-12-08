@@ -21,7 +21,9 @@ import java.util.Map;
  */
 public class PriceUnits {
 	
-	/** MediHealth "Pharmacy price units" set (Tablet, Capsule, Strip, Pack, Sachet, Bottle, Vial...). */
+	/**
+	 * MediHealth "Pharmacy price units" set (Tablet, Capsule, Strip, Pack, Sachet, Bottle, Vial...).
+	 */
 	public static final String UNITS_SET = "e4b8c2d6-1f3a-4c5e-9d7b-8a6f5e4d3c21";
 	
 	/** CIEL 162402 "Dispensing units", used when the MediHealth set is missing. */
