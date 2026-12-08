@@ -1173,4 +1173,40 @@
         </insert>
     </changeSet>
 
+    <changeSet id="medihealth.billing-pharmacy-001-20261208-service-price-unit" author="sharif">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="billing_service_price_unit"/>
+            </not>
+        </preConditions>
+        <comment>MediHealth: what one unit of a billable service price is (Tablet, Strip, Pack, Sachet, Bottle...); the pharmacy enters the dispensed quantity in this unit</comment>
+        <createTable tableName="billing_service_price_unit">
+            <column name="service_id" type="int">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="unit_concept_id" type="int">
+                <constraints nullable="false"/>
+            </column>
+            <column name="changed_by" type="int"/>
+            <column name="date_changed" type="datetime"/>
+        </createTable>
+        <addForeignKeyConstraint constraintName="billing_service_price_unit_service_fk" baseTableName="billing_service_price_unit"
+                                 baseColumnNames="service_id" referencedTableName="cashier_billable_service" referencedColumnNames="service_id"/>
+        <addForeignKeyConstraint constraintName="billing_service_price_unit_concept_fk" baseTableName="billing_service_price_unit"
+                                 baseColumnNames="unit_concept_id" referencedTableName="concept" referencedColumnNames="concept_id"/>
+    </changeSet>
+
+    <changeSet id="medihealth.billing-pharmacy-002-20261208-require-dispense-quantity" author="sharif">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">SELECT COUNT(*) FROM global_property WHERE property = 'billing.pharmacy.requireDispenseQuantity'</sqlCheck>
+        </preConditions>
+        <comment>MediHealth: the pharmacy bill is priced on the quantity the pharmacy enters, not the prescribed quantity</comment>
+        <insert tableName="global_property">
+            <column name="property" value="billing.pharmacy.requireDispenseQuantity"/>
+            <column name="property_value" value="true"/>
+            <column name="description" value="MediHealth: true = the pharmacy must enter the dispensed quantity (in the price unit) for every drug it bills; false = bill the prescribed quantity"/>
+            <column name="uuid" value="b7e2c4a1-5d3f-4e8a-9b6c-0d1e2f3a4b81"/>
+        </insert>
+    </changeSet>
+
 </databaseChangeLog>
