@@ -69,6 +69,7 @@ public class PharmacyBilling {
 				line.put("prescribedUnit",
 				    order.getQuantityUnits() != null ? order.getQuantityUnits().getDisplayString() : null);
 				line.put("priceUnit", p.unit == null ? null : unit(p.unit));
+				line.put("priceUnitService", p.unitService == null ? null : p.unitService.getUuid());
 				Integer suggested = p.unit != null && order.getQuantity() != null && order.getQuantity() > 0
 				        && p.unit.equals(order.getQuantityUnits()) ? quantity(order) : null;
 				line.put("suggestedQuantity", suggested);
@@ -248,6 +249,9 @@ public class PharmacyBilling {
 		 */
 		Concept unit;
 		
+		/** the billable service whose price unit the pharmacy can set (null: the stock item's unit) */
+		BillableService unitService;
+		
 		BigDecimal price;
 	}
 	
@@ -270,6 +274,11 @@ public class PharmacyBilling {
 			}
 			if (p.price != null) {
 				p.unit = p.stockItem.getDispensingUnit();
+				if (p.unit == null) {
+					// no dispensing unit on the stock item: the pharmacy sets it on the drug's billable service
+					p.unitService = advice.findDrugService(order);
+					p.unit = PriceUnits.unitOf(p.unitService);
+				}
 				return p;
 			}
 			// MediHealth: a stock item without any price falls back to the drug's billable service price,
@@ -282,6 +291,7 @@ public class PharmacyBilling {
 				p.price = sp.get(0).getPrice();
 			}
 			p.unit = PriceUnits.unitOf(p.service);
+			p.unitService = p.service;
 		}
 		return p;
 	}
