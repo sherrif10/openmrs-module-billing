@@ -1,5 +1,6 @@
 package org.openmrs.module.billing.advice;
 
+import org.openmrs.Concept;
 import org.openmrs.DrugOrder;
 import org.openmrs.Encounter;
 import org.openmrs.Order;
@@ -36,10 +37,23 @@ public class PharmacyBilling {
 	
 	private final GenerateBillFromOrderAdvice advice = new GenerateBillFromOrderAdvice();
 	
-	/** One line per active drug order of the encounter. */
+	/** GP: the pharmacy must enter the dispensed quantity of every drug it bills (default true). */
+	public static final String GP_REQUIRE_QUANTITY = "billing.pharmacy.requireDispenseQuantity";
+	
+	public static boolean quantityRequired() {
+		return !"false".equalsIgnoreCase(Context.getAdministrationService().getGlobalProperty(GP_REQUIRE_QUANTITY));
+	}
+	
+	/**
+	 * One line per active drug order of the encounter. MediHealth (2026-12-08): the prescribed quantity
+	 * is only for reference; the price is per {@code priceUnit} and the pharmacy enters the dispensed
+	 * quantity in that unit ({@code suggestedQuantity} is the prescribed quantity when it is already in
+	 * the price unit). Billed lines show the quantity that was billed.
+	 */
 	public List<Map<String, Object>> preview(Encounter encounter) {
 		return withPrivileges(() -> {
-			Map<String, String> billed = billedOrders(encounter);
+			Map<String, Integer> billedQuantities = new LinkedHashMap<>();
+			Map<String, String> billed = billedOrders(encounter, billedQuantities);
 			List<Map<String, Object>> lines = new ArrayList<>();
 			for (DrugOrder order : drugOrders(encounter)) {
 				Priced p = price(order);
@@ -51,8 +65,22 @@ public class PharmacyBilling {
 				line.put("quantity", quantity(order));
 				line.put("quantityUnits",
 				    order.getQuantityUnits() != null ? order.getQuantityUnits().getDisplayString() : null);
+				line.put("prescribedQuantity", order.getQuantity());
+				line.put("prescribedUnit",
+				    order.getQuantityUnits() != null ? order.getQuantityUnits().getDisplayString() : null);
+				line.put("priceUnit", p.unit == null ? null : unit(p.unit));
+				line.put("priceUnitService", p.unitService == null ? null : p.unitService.getUuid());
+				Integer suggested = p.unit != null && order.getQuantity() != null && order.getQuantity() > 0
+				        && p.unit.equals(order.getQuantityUnits()) ? quantity(order) : null;
+				line.put("suggestedQuantity", suggested);
+				Integer billedQuantity = billedQuantities.get(order.getUuid());
+				line.put("billedQuantity", billedQuantity);
 				line.put("unitPrice", p.price);
-				line.put("total", p.price == null ? null : p.price.multiply(BigDecimal.valueOf(quantity(order))));
+				// (Integer, not int: a null suggested quantity must not be unboxed)
+				Integer forTotal = billedQuantity != null ? billedQuantity
+				        : quantityRequired() ? suggested : Integer.valueOf(quantity(order));
+				line.put("total",
+				    p.price == null || forTotal == null ? null : p.price.multiply(BigDecimal.valueOf(forTotal)));
 				line.put("priced", p.price != null);
 				line.put("billed", billed.get(order.getUuid()));
 				lines.add(line);
@@ -66,6 +94,15 @@ public class PharmacyBilling {
 	 * without changing anything when an order is not a drug order of this encounter or has no price.
 	 */
 	public Bill generate(Encounter encounter, Collection<String> orderUuids) {
+		return generate(encounter, orderUuids, null);
+	}
+	
+	/**
+	 * As {@link #generate(Encounter, Collection)}, billing each drug at the quantity the pharmacy
+	 * entered (order uuid -> whole number of price units). When {@link #quantityRequired()} every drug
+	 * needs one; otherwise a drug without one is billed at its prescribed quantity.
+	 */
+	public Bill generate(Encounter encounter, Collection<String> orderUuids, Map<String, Integer> quantities) {
 		return withPrivileges(() -> {
 			Map<String, String> billed = billedOrders(encounter);
 			List<DrugOrder> chosen = new ArrayList<>();
@@ -101,8 +138,20 @@ public class PharmacyBilling {
 				} else {
 					line.setBillableService(p.service);
 				}
+				Integer entered = quantities == null ? null : quantities.get(order.getUuid());
+				if (entered == null && quantityRequired()) {
+					throw new IllegalArgumentException("Enter the quantity dispensed for " + order.getDrug().getDisplayName()
+					        + (p.unit != null ? " (in " + p.unit.getDisplayString() + ")" : ""));
+				}
+				if (entered != null && (entered < 1 || entered > 9999)) {
+					throw new IllegalArgumentException("The quantity for " + order.getDrug().getDisplayName()
+					        + " must be a whole number from 1 to 9999");
+				}
 				line.setPrice(p.price);
-				line.setQuantity(quantity(order));
+				line.setQuantity(entered != null ? entered : quantity(order));
+				if (p.unit != null) {
+					line.setPriceName("per " + p.unit.getDisplayString());
+				}
 				boolean exempted = advice.checkIfOrderIsExempted(Context.getProgramWorkflowService(), order,
 				    ExemptionType.COMMODITY);
 				line.setPaymentStatus(exempted ? BillStatus.EXEMPTED : BillStatus.PENDING);
@@ -136,6 +185,13 @@ public class PharmacyBilling {
 	 * created on or after the order.
 	 */
 	private Map<String, String> billedOrders(Encounter encounter) {
+		return billedOrders(encounter, new LinkedHashMap<>());
+	}
+	
+	/**
+	 * As {@link #billedOrders(Encounter)}, also filling order uuid -> billed quantity (linked lines).
+	 */
+	private Map<String, String> billedOrders(Encounter encounter, Map<String, Integer> quantities) {
 		Map<String, String> billed = new LinkedHashMap<>();
 		List<Object[]> unlinked = new ArrayList<>(); // {line, bill}
 		for (Bill bill : Context.getService(BillService.class).getBillsByPatientUuid(encounter.getPatient().getUuid(),
@@ -149,6 +205,7 @@ public class PharmacyBilling {
 				}
 				if (line.getOrder() != null) {
 					billed.put(line.getOrder().getUuid(), bill.getReceiptNumber());
+					quantities.put(line.getOrder().getUuid(), line.getQuantity());
 				} else {
 					unlinked.add(new Object[] { line, bill });
 				}
@@ -188,6 +245,14 @@ public class PharmacyBilling {
 		
 		BillableService service;
 		
+		/**
+		 * what one unit of {@link #price} is: the stock item's dispensing unit or the service's price unit
+		 */
+		Concept unit;
+		
+		/** the billable service whose price unit the pharmacy can set (null: the stock item's unit) */
+		BillableService unitService;
+		
 		BigDecimal price;
 	}
 	
@@ -209,6 +274,12 @@ public class PharmacyBilling {
 				p.price = p.stockItem.getPurchasePrice();
 			}
 			if (p.price != null) {
+				p.unit = p.stockItem.getDispensingUnit();
+				if (p.unit == null) {
+					// no dispensing unit on the stock item: the pharmacy sets it on the drug's billable service
+					p.unitService = advice.findDrugService(order);
+					p.unit = PriceUnits.unitOf(p.unitService);
+				}
 				return p;
 			}
 			// MediHealth: a stock item without any price falls back to the drug's billable service price,
@@ -220,8 +291,17 @@ public class PharmacyBilling {
 			if (!sp.isEmpty()) {
 				p.price = sp.get(0).getPrice();
 			}
+			p.unit = PriceUnits.unitOf(p.service);
+			p.unitService = p.service;
 		}
 		return p;
+	}
+	
+	private static Map<String, Object> unit(Concept c) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("uuid", c.getUuid());
+		m.put("display", c.getDisplayString());
+		return m;
 	}
 	
 	private interface Work<T> {
