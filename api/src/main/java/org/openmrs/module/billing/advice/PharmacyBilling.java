@@ -76,8 +76,9 @@ public class PharmacyBilling {
 				Integer billedQuantity = billedQuantities.get(order.getUuid());
 				line.put("billedQuantity", billedQuantity);
 				line.put("unitPrice", p.price);
+				// (Integer, not int: a null suggested quantity must not be unboxed)
 				Integer forTotal = billedQuantity != null ? billedQuantity
-				        : quantityRequired() ? suggested : quantity(order);
+				        : quantityRequired() ? suggested : Integer.valueOf(quantity(order));
 				line.put("total",
 				    p.price == null || forTotal == null ? null : p.price.multiply(BigDecimal.valueOf(forTotal)));
 				line.put("priced", p.price != null);
