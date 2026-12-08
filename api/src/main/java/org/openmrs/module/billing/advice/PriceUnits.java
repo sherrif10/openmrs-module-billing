@@ -17,12 +17,15 @@ import java.util.Map;
  * MediHealth (2026-12-08): what one unit of a billable service's price is (Tablet, Strip, Pack,
  * Sachet, Bottle...), kept in billing_service_price_unit. The pharmacy enters the dispensed
  * quantity in this unit and the bill is quantity x price. The units offered are the members of the
- * CIEL "dispensing units" set (the same list as the prescription quantity unit).
+ * MediHealth "Pharmacy price units" concept set (else the CIEL "Dispensing units" set).
  */
 public class PriceUnits {
 	
-	/** CIEL 162402 "Dispensing units" set. */
-	public static final String UNITS_SET = "162402AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+	/** MediHealth "Pharmacy price units" set (Tablet, Capsule, Strip, Pack, Sachet, Bottle, Vial...). */
+	public static final String UNITS_SET = "e4b8c2d6-1f3a-4c5e-9d7b-8a6f5e4d3c21";
+	
+	/** CIEL 162402 "Dispensing units", used when the MediHealth set is missing. */
+	public static final String FALLBACK_SET = "162402AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 	
 	private static org.hibernate.Session session() {
 		return Context.getRegisteredComponent("sessionFactory", SessionFactory.class).getCurrentSession();
@@ -31,6 +34,9 @@ public class PriceUnits {
 	/** The units a price can be per, in the set's order. */
 	public static List<Concept> allowed() {
 		Concept set = Context.getConceptService().getConceptByUuid(UNITS_SET);
+		if (set == null || set.getRetired()) {
+			set = Context.getConceptService().getConceptByUuid(FALLBACK_SET);
+		}
 		return set == null ? new ArrayList<>() : new ArrayList<>(set.getSetMembers());
 	}
 	
