@@ -27,8 +27,8 @@ import java.util.Map;
  * <ul>
  * <li>GET /ws/rest/v1/billing/api/price-units : {units: [{uuid, display}], services: {serviceUuid:
  * {uuid, display}}}</li>
- * <li>POST /ws/rest/v1/billing/api/price-units {"service": UUID, "unit": UUID or null} (Manage Cashier
- * Metadata)</li>
+ * <li>POST /ws/rest/v1/billing/api/price-units {"service": UUID, "unit": UUID or null} (Manage
+ * Cashier Metadata)</li>
  * </ul>
  */
 @Controller
@@ -61,7 +61,8 @@ public class PriceUnitsRestController extends BaseRestController {
 	public ResponseEntity<Object> set(@RequestBody Map<String, Object> body) {
 		requireAuthenticated();
 		if (!Context.getAuthenticatedUser().isSuperUser() && !Context.hasPrivilege(MANAGE)) {
-			return error(HttpStatus.FORBIDDEN, "Only users who manage billable services (" + MANAGE + ") can set the price unit");
+			return error(HttpStatus.FORBIDDEN,
+			    "Only users who manage billable services (" + MANAGE + ") can set the price unit");
 		}
 		BillableService service = Context.getService(BillableServiceService.class)
 		        .getBillableServiceByUuid(String.valueOf(body.get("service")));
