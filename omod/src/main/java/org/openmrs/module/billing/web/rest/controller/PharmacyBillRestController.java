@@ -29,8 +29,9 @@ import java.util.Map;
  * <ul>
  * <li>GET /ws/rest/v1/billing/api/pharmacy-bill?encounter=UUID : drugs, unit prices, line totals,
  * total</li>
- * <li>POST /ws/rest/v1/billing/api/pharmacy-bill {"encounter": UUID, "orders": [UUID...]} : one
- * PENDING bill</li>
+ * <li>POST /ws/rest/v1/billing/api/pharmacy-bill {"encounter": UUID, "orders": [UUID...],
+ * "quantities": {orderUuid: n}} : one PENDING bill, each drug at the quantity the pharmacy entered
+ * (whole price units; required unless billing.pharmacy.requireDispenseQuantity is false)</li>
  * </ul>
  */
 @Controller
@@ -62,6 +63,7 @@ public class PharmacyBillRestController extends BaseRestController {
 		out.put("encounter", encounterUuid);
 		out.put("lines", lines);
 		out.put("unbilledTotal", total);
+		out.put("requireQuantity", PharmacyBilling.quantityRequired());
 		// MediHealth Pay1: on a Pay1 visit the drugs are billed at Pick Order and handed over only once paid
 		boolean pay1 = org.openmrs.module.billing.pay1.Pay1Visits.isPay1Visit(encounter.getVisit());
 		out.put("pay1Visit", pay1);
@@ -102,8 +104,27 @@ public class PharmacyBillRestController extends BaseRestController {
 		for (Object o : (Collection<?>) orders) {
 			uuids.add(String.valueOf(o));
 		}
+		Map<String, Integer> quantities = new LinkedHashMap<>();
+		if (body.get("quantities") instanceof Map) {
+			for (Map.Entry<?, ?> e : ((Map<?, ?>) body.get("quantities")).entrySet()) {
+				Object v = e.getValue();
+				if (v == null || String.valueOf(v).trim().isEmpty()) {
+					continue;
+				}
+				try {
+					BigDecimal q = new BigDecimal(String.valueOf(v).trim());
+					if (q.scale() > 0 && q.stripTrailingZeros().scale() > 0) {
+						return error(HttpStatus.BAD_REQUEST, "Quantities must be whole numbers");
+					}
+					quantities.put(String.valueOf(e.getKey()), q.intValueExact());
+				}
+				catch (NumberFormatException | ArithmeticException ex) {
+					return error(HttpStatus.BAD_REQUEST, "Quantities must be whole numbers");
+				}
+			}
+		}
 		try {
-			Bill bill = new PharmacyBilling().generate(encounter, uuids);
+			Bill bill = new PharmacyBilling().generate(encounter, uuids, quantities);
 			Map<String, Object> out = new LinkedHashMap<>();
 			out.put("uuid", bill.getUuid());
 			out.put("receiptNumber", bill.getReceiptNumber());
