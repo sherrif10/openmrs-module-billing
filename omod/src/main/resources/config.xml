@@ -44,6 +44,19 @@
 		<class>${project.parent.groupId}.${project.parent.artifactId}.advice.OrderCreationMethodBeforeAdvice</class>
 	</advice>
 
+	<!-- MediHealth Pay1 (terminal flow): a lab test of a Pay1 visit starts only after its bill is paid -->
+	<advice>
+		<point>org.openmrs.api.OrderService</point>
+		<class>${project.parent.groupId}.${project.parent.artifactId}.advice.Pay1LabGateAdvice</class>
+	</advice>
+
+	<globalProperty>
+		<property>${project.parent.artifactId}.pay1.requirePaymentBeforeLab</property>
+		<defaultValue>true</defaultValue>
+		<description>MediHealth Pay1: on a visit paid with Pay1, the lab can start (pick) a priced test only after
+			its bill is paid (Pay1 or cashier). false switches this off.</description>
+	</globalProperty>
+
 	<globalProperty>
 		<property>${project.parent.artifactId}.pay1.requirePaymentBeforeDispense</property>
 		<defaultValue>true</defaultValue>

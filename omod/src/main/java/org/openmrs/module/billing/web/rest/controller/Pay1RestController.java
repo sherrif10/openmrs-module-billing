@@ -21,10 +21,12 @@ import org.openmrs.module.billing.pay1.Pay1Callbacks;
 import org.openmrs.module.billing.pay1.Pay1Checker;
 import org.openmrs.module.billing.pay1.Pay1Client;
 import org.openmrs.module.billing.pay1.Pay1Mapping;
+import org.openmrs.module.billing.pay1.Pay1Privileges;
 import org.openmrs.module.billing.pay1.Pay1Reconciliation;
 import org.openmrs.module.billing.pay1.Pay1Sender;
 import org.openmrs.module.billing.pay1.Pay1Sending;
 import org.openmrs.module.billing.pay1.Pay1Simulator;
+import org.openmrs.module.billing.pay1.Pay1Status;
 import org.openmrs.module.billing.pay1.Pay1Visits;
 import org.openmrs.module.billing.api.model.PaymentMode;
 import org.openmrs.module.billing.pay1.Pay1Settings;
@@ -449,19 +451,55 @@ public class Pay1RestController extends BaseRestController {
 		return new ResponseEntity<Object>(describe(Pay1Sending.load()), HttpStatus.OK);
 	}
 	
-	/** Hands one bill to Pay1 now (or returns what Pay1 already holds for it). */
+	/**
+	 * Hands one bill to Pay1 now (or returns what Pay1 already holds for it). Administrators may send
+	 * any bill; pharmacy and lab users ("View Cashier Bills", or "Get Orders" for the lab) only an
+	 * unpaid bill of a Pay1 visit at the PHC they logged in at ("Send to Pay1 now" / "Send again").
+	 */
 	@RequestMapping(value = "/send", method = RequestMethod.POST)
 	@ResponseBody
 	public ResponseEntity<Object> send(@RequestBody Map<String, Object> body) {
-		ResponseEntity<Object> denied = checkAccess();
-		if (denied != null) {
-			return denied;
+		requireLogin();
+		final boolean admin = isAdmin();
+		if (!admin && !canUseStaffActions()) {
+			return error(HttpStatus.FORBIDDEN, "Sending a bill to Pay1 needs the privilege \"View Cashier Bills\"");
 		}
-		Bill bill = Context.getService(BillService.class).getBillByUuid(str(body.get("bill")));
+		final Bill bill = admin ? Context.getService(BillService.class).getBillByUuid(str(body.get("bill")))
+		        : Pay1Privileges.run(() -> Context.getService(BillService.class).getBillByUuid(str(body.get("bill"))));
 		if (bill == null) {
 			return error(HttpStatus.NOT_FOUND, "No bill " + body.get("bill"));
 		}
-		return new ResponseEntity<Object>(invoice(new Pay1Sender().send(bill)), HttpStatus.OK);
+		if (admin) {
+			try {
+				return new ResponseEntity<Object>(invoice(new Pay1Sender().send(bill)), HttpStatus.OK);
+			}
+			catch (IllegalStateException e) {
+				return error(HttpStatus.BAD_REQUEST, e.getMessage());
+			}
+		}
+		return Pay1Privileges.run(() -> {
+			ResponseEntity<Object> denied = checkPhc(bill);
+			if (denied != null) {
+				return denied;
+			}
+			if (!Pay1Visits.isPay1Visit(bill)) {
+				return error(HttpStatus.BAD_REQUEST, "This visit is not paid with Pay1, so its bills do not go to Pay1");
+			}
+			if (Pay1Settings.load().problem() != null) {
+				return error(HttpStatus.BAD_REQUEST, "Pay1 is not connected yet: ask the administrator");
+			}
+			Pay1Invoice existing = Context.getService(Pay1InvoiceService.class).getPay1InvoiceByBill(bill);
+			if (existing != null && existing.getStatus() == Pay1InvoiceStatus.FAILED
+			        && recently(existing.getDateChanged())) {
+				return new ResponseEntity<Object>(invoice(existing), HttpStatus.OK); // just tried: no double click
+			}
+			try {
+				return new ResponseEntity<Object>(invoice(new Pay1Sender().send(bill)), HttpStatus.OK);
+			}
+			catch (IllegalStateException e) {
+				return error(HttpStatus.BAD_REQUEST, e.getMessage());
+			}
+		});
 	}
 	
 	@RequestMapping(value = "/invoices", method = RequestMethod.GET)
@@ -489,23 +527,43 @@ public class Pay1RestController extends BaseRestController {
 		return new ResponseEntity<Object>(out, HttpStatus.OK);
 	}
 	
-	/** Asks Pay1 now whether one bill was paid (admin "Check now"). */
+	/**
+	 * Asks Pay1 now whether one bill was paid ("Check payment now"). Administrators may check any bill;
+	 * pharmacy and lab users a bill of the PHC they logged in at, at most once every
+	 * {@value #RECHECK_SECONDS} seconds per bill.
+	 */
 	@RequestMapping(value = "/check", method = RequestMethod.POST)
 	@ResponseBody
 	public ResponseEntity<Object> check(@RequestBody Map<String, Object> body) {
-		ResponseEntity<Object> denied = checkAccess();
-		if (denied != null) {
-			return denied;
+		requireLogin();
+		final boolean admin = isAdmin();
+		if (!admin && !canUseStaffActions()) {
+			return error(HttpStatus.FORBIDDEN, "Checking a Pay1 payment needs the privilege \"View Cashier Bills\"");
 		}
-		Pay1InvoiceService service = Context.getService(Pay1InvoiceService.class);
-		Pay1Invoice invoice = service.getPay1InvoiceByUuid(str(body.get("invoice")));
-		if (invoice == null) {
-			invoice = service.getPay1InvoiceByInvoiceId(str(body.get("invoice")));
-		}
+		final String ref = str(body.get("invoice"));
+		final Pay1Invoice invoice = admin ? findInvoice(ref) : Pay1Privileges.run(() -> findInvoice(ref));
 		if (invoice == null) {
 			return error(HttpStatus.NOT_FOUND, "No Pay1 bill " + body.get("invoice"));
 		}
-		return new ResponseEntity<Object>(invoice(new Pay1Checker().check(invoice)), HttpStatus.OK);
+		if (admin) {
+			return new ResponseEntity<Object>(invoice(new Pay1Checker().check(invoice)), HttpStatus.OK);
+		}
+		return Pay1Privileges.run(() -> {
+			ResponseEntity<Object> denied = checkPhc(invoice.getBill());
+			if (denied != null) {
+				return denied;
+			}
+			if (recently(invoice.getDateLastChecked())) {
+				return new ResponseEntity<Object>(invoice(invoice), HttpStatus.OK); // asked moments ago
+			}
+			return new ResponseEntity<Object>(invoice(new Pay1Checker().check(invoice)), HttpStatus.OK);
+		});
+	}
+	
+	private static Pay1Invoice findInvoice(String ref) {
+		Pay1InvoiceService service = Context.getService(Pay1InvoiceService.class);
+		Pay1Invoice invoice = service.getPay1InvoiceByUuid(ref);
+		return invoice != null ? invoice : service.getPay1InvoiceByInvoiceId(ref);
 	}
 	
 	/**
@@ -547,63 +605,60 @@ public class Pay1RestController extends BaseRestController {
 		return new ResponseEntity<Object>(out, HttpStatus.OK);
 	}
 	
-	/** Pay1 payment status of a bill or of a patient's recent bills, for pharmacy/lab screens. */
+	/**
+	 * Pay1 payment status of a bill (?bill= uuid or receipt number), of a lab test's bill (?order=) or
+	 * of a patient's recent bills (?patient=), for the pharmacy and lab screens. Needs "View Cashier
+	 * Bills" ("Get Orders" is enough for ?order=, so the lab sees its tests' bills). Users see only
+	 * bills of the PHC they logged in at.
+	 */
 	@RequestMapping(value = "/status", method = RequestMethod.GET)
 	@ResponseBody
-	public ResponseEntity<Object> status(@RequestParam(value = "bill", required = false) String billRef,
-	        @RequestParam(value = "patient", required = false) String patientUuid) {
-		if (!Context.isAuthenticated()) {
-			throw new APIAuthenticationException("Log in first");
-		}
-		if (!Context.hasPrivilege(org.openmrs.module.billing.api.util.PrivilegeConstants.VIEW_BILLS)) {
+	public ResponseEntity<Object> status(@RequestParam(value = "bill", required = false) final String billRef,
+	        @RequestParam(value = "order", required = false) final String orderUuid,
+	        @RequestParam(value = "patient", required = false) final String patientUuid) {
+		requireLogin();
+		boolean viewBills = Context.hasPrivilege(org.openmrs.module.billing.api.util.PrivilegeConstants.VIEW_BILLS);
+		if (!viewBills && !(StringUtils.isNotBlank(orderUuid) && Context.hasPrivilege("Get Orders"))) {
 			return error(HttpStatus.FORBIDDEN, "Viewing bills needs the privilege \"View Cashier Bills\"");
 		}
-		BillService bills = Context.getService(BillService.class);
-		Pay1InvoiceService service = Context.getService(Pay1InvoiceService.class);
-		List<Bill> found = new ArrayList<>();
-		if (StringUtils.isNotBlank(billRef)) {
-			Bill b = bills.getBillByUuid(billRef.trim());
-			if (b == null) {
-				b = bills.getBillByReceiptNumber(billRef.trim());
-			}
-			if (b != null) {
-				found.add(b);
-			}
-		} else if (StringUtils.isNotBlank(patientUuid)) {
-			org.openmrs.Patient patient = Context.getPatientService().getPatientByUuid(patientUuid.trim());
-			if (patient == null) {
-				return error(HttpStatus.NOT_FOUND, "No patient " + patientUuid);
-			}
-			found.addAll(bills.getBillsByPatientUuid(patient.getUuid(), new PagingInfo(1, 20)));
-		} else {
-			return error(HttpStatus.BAD_REQUEST, "Give ?bill= or ?patient=");
+		final org.openmrs.Location scope = isAdmin() ? null : Context.getUserContext().getLocation();
+		if (scope == null && !isAdmin() && !Context.getAuthenticatedUser().isSuperUser()) {
+			return error(HttpStatus.FORBIDDEN, "Log in at your PHC to see its Pay1 bills");
 		}
-		List<Map<String, Object>> out = new ArrayList<>();
-		for (Bill b : found) {
-			Map<String, Object> m = new LinkedHashMap<>();
-			m.put("bill", b.getUuid());
-			m.put("receiptNumber", b.getReceiptNumber());
-			m.put("billStatus", String.valueOf(b.getStatus()));
-			m.put("total", b.getTotal());
-			// so the pharmacist can confirm with the patient who the Pay1 bill is for
-			org.openmrs.Patient p = b.getPatient();
-			m.put("patientName", p == null || p.getPersonName() == null ? null : p.getPersonName().getFullName());
-			m.put("patientId", Pay1BillBuilder.medihealthId(p));
-			m.put("patientPhone", StringUtils.trimToNull(Pay1BillBuilder.phone(p)));
-			m.put("phoneIsNextOfKin", Pay1BillBuilder.NEXT_OF_KIN_PHONE_ATTRIBUTE.equals(Pay1BillBuilder.phoneType(p)));
-			PaymentMode mode = Pay1Visits.paymentModeOf(b);
-			m.put("visitPaymentMethod", mode == null ? null : mode.getName());
-			Pay1Invoice i = service.getPay1InvoiceByBill(b);
-			m.put("pay1Status", i == null ? null : String.valueOf(i.getStatus()));
-			m.put("pay1InvoiceId", i == null ? null : i.getInvoiceId());
-			m.put("pay1Reference", i == null ? null : i.getReference());
-			m.put("datePaid", i == null ? null : i.getDatePaid());
-			m.put("paymentMethod", i == null ? null : i.getPaymentMethod());
-			m.put("paymentReference", i == null ? null : i.getPaymentReference());
-			m.put("problem", i == null ? null : i.getLastError());
-			out.add(m);
-		}
-		return new ResponseEntity<Object>(out, HttpStatus.OK);
+		return Pay1Privileges.run(() -> {
+			BillService bills = Context.getService(BillService.class);
+			List<Bill> found = new ArrayList<>();
+			if (StringUtils.isNotBlank(billRef)) {
+				Bill b = bills.getBillByUuid(billRef.trim());
+				if (b == null) {
+					b = bills.getBillByReceiptNumber(billRef.trim());
+				}
+				if (b != null) {
+					found.add(b);
+				}
+			} else if (StringUtils.isNotBlank(orderUuid)) {
+				org.openmrs.Order order = Context.getOrderService().getOrderByUuid(orderUuid.trim());
+				if (order == null) {
+					return error(HttpStatus.NOT_FOUND, "No order " + orderUuid);
+				}
+				found.addAll(Context.getService(Pay1InvoiceService.class).getBillsByOrder(order));
+			} else if (StringUtils.isNotBlank(patientUuid)) {
+				org.openmrs.Patient patient = Context.getPatientService().getPatientByUuid(patientUuid.trim());
+				if (patient == null) {
+					return error(HttpStatus.NOT_FOUND, "No patient " + patientUuid);
+				}
+				found.addAll(bills.getBillsByPatientUuid(patient.getUuid(), new PagingInfo(1, 20)));
+			} else {
+				return error(HttpStatus.BAD_REQUEST, "Give ?bill=, ?order= or ?patient=");
+			}
+			List<Map<String, Object>> out = new ArrayList<>();
+			for (Bill b : found) {
+				if (Pay1Status.inScope(b, scope)) {
+					out.add(Pay1Status.of(b));
+				}
+			}
+			return new ResponseEntity<Object>(out, HttpStatus.OK);
+		});
 	}
 	
 	/**
@@ -799,6 +854,47 @@ public class Pay1RestController extends BaseRestController {
 	
 	private static String str(Object o) {
 		return o == null ? null : StringUtils.trimToNull(String.valueOf(o));
+	}
+	
+	/**
+	 * Seconds within which a second "Check payment now" / "Send again" is answered without asking Pay1.
+	 */
+	static final int RECHECK_SECONDS = 10;
+	
+	private static boolean recently(Date when) {
+		return when != null && System.currentTimeMillis() - when.getTime() < RECHECK_SECONDS * 1000L;
+	}
+	
+	private static void requireLogin() {
+		if (!Context.isAuthenticated()) {
+			throw new APIAuthenticationException("Log in first");
+		}
+	}
+	
+	private static boolean isAdmin() {
+		return Context.getAuthenticatedUser().isSuperUser() || Context.hasPrivilege(PRIVILEGE);
+	}
+	
+	/**
+	 * Pharmacy (View Cashier Bills) and lab (Get Orders) users may send and check their PHC's bills.
+	 */
+	private static boolean canUseStaffActions() {
+		return Context.hasPrivilege(org.openmrs.module.billing.api.util.PrivilegeConstants.VIEW_BILLS)
+		        || Context.hasPrivilege("Get Orders");
+	}
+	
+	/**
+	 * null when the user is logged in at the bill's PHC (any PHC for a superuser logged in nowhere).
+	 */
+	private static ResponseEntity<Object> checkPhc(Bill bill) {
+		org.openmrs.Location scope = Context.getUserContext().getLocation();
+		if (scope == null && !Context.getAuthenticatedUser().isSuperUser()) {
+			return error(HttpStatus.FORBIDDEN, "Log in at your PHC first");
+		}
+		if (!Pay1Status.inScope(bill, scope)) {
+			return error(HttpStatus.FORBIDDEN, "This bill belongs to another PHC");
+		}
+		return null;
 	}
 	
 	private static ResponseEntity<Object> checkAccess() {

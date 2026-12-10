@@ -32,4 +32,10 @@ public interface Pay1InvoiceDAO {
 	List<Payment> getPaymentsByMode(String paymentModeUuid, Date from, Date to, int limit);
 	
 	List<Pay1Invoice> getPaidInvoices(Date paidSince, int limit);
+	
+	List<Pay1Invoice> getRecentInvoicesToCheck(Date sentSince, Date checkedBefore, int limit);
+	
+	List<Pay1Invoice> getFailedInvoicesToRetry(int maxAttempts, int limit);
+	
+	List<Bill> getBillsByOrder(org.openmrs.Order order);
 }

@@ -34,6 +34,12 @@ public class Pay1Checker {
 	
 	static final String VALIDATE_PATH = "/emr/initialize/txn/validate";
 	
+	/** Start of the problem text when Pay1's paid amount differs from the bill sent. */
+	static final String AMOUNT_MISMATCH = "Pay1 says COMPLETED for ";
+	
+	/** Start of the problem text when Pay1 could not be asked (kept PENDING, asked again later). */
+	static final String CHECK_FAILED = "Could not check with Pay1: ";
+	
 	public Pay1Invoice check(Pay1Invoice invoice) {
 		if (invoice == null || invoice.getStatus() == Pay1InvoiceStatus.FAILED) {
 			return invoice;
@@ -60,7 +66,7 @@ public class Pay1Checker {
 				return service.savePay1Invoice(invoice);
 			}
 			// Pay1 unreachable or refused: keep the status, show why, try again next time
-			invoice.setLastError("Could not check with Pay1: " + result.error);
+			invoice.setLastError(CHECK_FAILED + result.error);
 			return service.savePay1Invoice(invoice);
 		}
 		Map<String, Object> data = Pay1Sender.payload(result.body);
@@ -92,7 +98,7 @@ public class Pay1Checker {
 		// COMPLETED
 		BigDecimal paid = Pay1Sender.toAmount(data.get("totalAmount"));
 		if (paid != null && invoice.getAmount() != null && paid.compareTo(invoice.getAmount()) != 0) {
-			invoice.setLastError("Pay1 says COMPLETED for NGN " + paid.toPlainString() + " but the bill sent was NGN "
+			invoice.setLastError(AMOUNT_MISMATCH + "NGN " + paid.toPlainString() + " but the bill sent was NGN "
 			        + invoice.getAmount().toPlainString() + ": not marked paid, check it");
 			return service.savePay1Invoice(invoice);
 		}
