@@ -64,4 +64,19 @@ public interface Pay1InvoiceService extends OpenmrsService {
 	/** Bills paid on Pay1 since the given time, newest payment first (pharmacy notifications). */
 	@Authorized({ PrivilegeConstants.VIEW_BILLS })
 	List<Pay1Invoice> getPaidPay1Invoices(Date paidSince, int limit);
+	
+	/**
+	 * PENDING invoices sent to Pay1 since "sentSince" and not checked since "checkedBefore" (the bills
+	 * patients are paying for now), never-checked first.
+	 */
+	@Authorized({ PrivilegeConstants.VIEW_BILLS })
+	List<Pay1Invoice> getRecentPay1InvoicesToCheck(Date sentSince, Date checkedBefore, int limit);
+	
+	/** FAILED invoices to try again: fewer than maxAttempts tries, bill still unpaid and not voided. */
+	@Authorized({ PrivilegeConstants.VIEW_BILLS })
+	List<Pay1Invoice> getFailedPay1InvoicesToRetry(int maxAttempts, int limit);
+	
+	/** Bills (not voided) holding a line for this order (a lab test's bill). */
+	@Authorized({ PrivilegeConstants.VIEW_BILLS })
+	List<Bill> getBillsByOrder(org.openmrs.Order order);
 }

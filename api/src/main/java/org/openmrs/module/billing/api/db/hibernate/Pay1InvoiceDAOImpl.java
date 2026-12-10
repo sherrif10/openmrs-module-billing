@@ -142,4 +142,45 @@ public class Pay1InvoiceDAOImpl implements Pay1InvoiceDAO {
 		        .setParameter("mode", paymentModeUuid).setParameter("from", from).setParameter("to", to).setMaxResults(limit)
 		        .list();
 	}
+	
+	/**
+	 * PENDING invoices sent since the given time and not checked since "checkedBefore", never-checked
+	 * first.
+	 */
+	@Override
+	public List<Pay1Invoice> getRecentInvoicesToCheck(Date sentSince, Date checkedBefore, int limit) {
+		return sessionFactory.getCurrentSession()
+		        .createQuery(
+		            "from Pay1Invoice where voided = false and status = :pending and dateSent >= :since"
+		                    + " and (dateLastChecked is null or dateLastChecked < :before)"
+		                    + " order by case when dateLastChecked is null then 0 else 1 end, dateLastChecked",
+		            Pay1Invoice.class)
+		        .setParameter("pending", Pay1InvoiceStatus.PENDING).setParameter("since", sentSince)
+		        .setParameter("before", checkedBefore).setMaxResults(limit).list();
+	}
+	
+	/**
+	 * FAILED invoices with fewer than maxAttempts attempts whose bill is still unpaid and not voided (a
+	 * bill paid another way in the meantime is never sent), longest-waiting first.
+	 */
+	@Override
+	public List<Pay1Invoice> getFailedInvoicesToRetry(int maxAttempts, int limit) {
+		return sessionFactory.getCurrentSession()
+		        .createQuery("select i from Pay1Invoice i join i.bill b where i.voided = false and i.status = :failed"
+		                + " and i.attempts < :max and b.voided = false and b.status = :unpaid"
+		                + " order by coalesce(i.dateChanged, i.dateCreated)",
+		            Pay1Invoice.class)
+		        .setParameter("failed", Pay1InvoiceStatus.FAILED).setParameter("max", maxAttempts)
+		        .setParameter("unpaid", BillStatus.PENDING).setMaxResults(limit).list();
+	}
+	
+	/** Bills (not voided) with a line (not voided) for the order, newest first. */
+	@Override
+	public List<Bill> getBillsByOrder(org.openmrs.Order order) {
+		return sessionFactory.getCurrentSession()
+		        .createQuery("select distinct b from BillLineItem li join li.bill b where li.order = :order"
+		                + " and li.voided = false and b.voided = false",
+		            Bill.class)
+		        .setParameter("order", order).list();
+	}
 }

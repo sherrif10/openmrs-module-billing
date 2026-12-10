@@ -132,6 +132,19 @@ public class PharmacyBillRestController extends BaseRestController {
 			out.put("cashPoint", bill.getCashPoint() != null ? bill.getCashPoint().getName() : null);
 			out.put("total", bill.getTotal());
 			out.put("lines", bill.getLineItems().size());
+			// MediHealth Pay1 (terminal flow): a Pay1 visit's bill goes to Pay1 now, before the patient
+			// reaches the terminal; on failure the sync task retries it
+			org.openmrs.module.billing.api.model.Pay1Invoice sent = org.openmrs.module.billing.pay1.Pay1Sender
+			        .sendNowIfPay1Visit(bill);
+			if (sent != null) {
+				Map<String, Object> pay1 = new LinkedHashMap<>();
+				pay1.put("status", String.valueOf(sent.getStatus()));
+				pay1.put("invoiceId", sent.getInvoiceId());
+				pay1.put("reference", sent.getReference());
+				pay1.put("amount", sent.getAmount());
+				pay1.put("problem", sent.getLastError());
+				out.put("pay1", pay1);
+			}
 			return new ResponseEntity<Object>(out, HttpStatus.CREATED);
 		}
 		catch (IllegalArgumentException | IllegalStateException e) {

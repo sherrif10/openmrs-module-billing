@@ -18,6 +18,10 @@ import java.util.List;
  * when automatic sending is on. Only bills created after "send from" are considered, so old bills
  * never go to Pay1, and a bill waits "send after (minutes)" so a cashier can still correct it. It
  * runs in the background, so a slow Pay1 never holds up the pharmacy or the lab.
+ * <p>
+ * 2026-12-10 (terminal flow): failed sends are retried at growing intervals; bills sent in the last
+ * {@value #RECENT_HOURS} hours (patients paying now) are checked every minute, older ones every
+ * {@value #OLDER_CHECK_MINUTES} minutes, so a busy day never delays the newest payments.
  */
 public class Pay1SyncTask extends AbstractTask {
 	
@@ -27,12 +31,17 @@ public class Pay1SyncTask extends AbstractTask {
 	
 	static final int BATCH = 50;
 	
+	static final int RECENT_HOURS = 3;
+	
+	static final int OLDER_CHECK_MINUTES = 10;
+	
 	@Override
 	public void execute() {
 		if (!isExecuting) {
 			startExecuting();
 			try {
 				sendNewBills();
+				retryFailedSends();
 				checkPayments();
 			}
 			catch (Exception e) {
@@ -46,8 +55,9 @@ public class Pay1SyncTask extends AbstractTask {
 	
 	/**
 	 * Step 4: references named in Pay1 callbacks are checked first (paid bills too, so a reversal is
-	 * noticed); then every PENDING Pay1 bill not checked in the last minute (so a missed callback costs
-	 * at most a minute or two).
+	 * noticed); then PENDING bills sent in the last {@value #RECENT_HOURS} hours that were not checked
+	 * in the last minute (a missed callback costs at most a minute or two); then older PENDING bills
+	 * every {@value #OLDER_CHECK_MINUTES} minutes and expired ones once a day.
 	 */
 	void checkPayments() {
 		if (Pay1Settings.load().problem() != null) {
@@ -66,8 +76,39 @@ public class Pay1SyncTask extends AbstractTask {
 				safely(checker, invoice);
 			}
 		}
-		for (Pay1Invoice invoice : service.getPay1InvoicesToCheck(DateUtils.addSeconds(new Date(), -55), BATCH)) {
+		Date now = new Date();
+		for (Pay1Invoice invoice : service.getRecentPay1InvoicesToCheck(DateUtils.addHours(now, -RECENT_HOURS),
+		    DateUtils.addSeconds(now, -55), BATCH)) {
 			safely(checker, invoice);
+		}
+		for (Pay1Invoice invoice : service.getPay1InvoicesToCheck(DateUtils.addMinutes(now, -OLDER_CHECK_MINUTES),
+		    BATCH / 2)) {
+			safely(checker, invoice);
+		}
+	}
+	
+	/**
+	 * Sends again the Pay1 bills whose sending failed (Pay1 down, no phone yet...), while the bill is
+	 * still unpaid: after 1, 2, 5, 15 and 30 minutes, then the pharmacy or an administrator can send it
+	 * by hand.
+	 */
+	void retryFailedSends() {
+		if (!Pay1Sending.load().isAutoSend() || Pay1Settings.load().problem() != null) {
+			return;
+		}
+		Date now = new Date();
+		Pay1Sender sender = new Pay1Sender();
+		for (Pay1Invoice invoice : Context.getService(Pay1InvoiceService.class)
+		        .getFailedPay1InvoicesToRetry(Pay1Sender.MAX_ATTEMPTS, BATCH)) {
+			if (!Pay1Sender.dueForRetry(invoice, now) || !Pay1Visits.isPay1Visit(invoice.getBill())) {
+				continue;
+			}
+			try {
+				sender.send(invoice.getBill());
+			}
+			catch (Exception e) {
+				log.error("Could not retry Pay1 bill " + invoice.getInvoiceId(), e);
+			}
 		}
 	}
 	
