@@ -327,6 +327,10 @@ public class Pay1RestController extends BaseRestController {
 		if (denied != null) {
 			return denied;
 		}
+		final org.openmrs.Location scope = seesAllPhcs() ? null : Context.getUserContext().getLocation();
+		if (scope == null && !seesAllPhcs()) {
+			return error(HttpStatus.FORBIDDEN, "Log in at your PHC to see its bills");
+		}
 		BillService service = Context.getService(BillService.class);
 		List<Bill> found = new ArrayList<>();
 		String query = StringUtils.trimToNull(q);
@@ -344,6 +348,9 @@ public class Pay1RestController extends BaseRestController {
 		}
 		List<Map<String, Object>> out = new ArrayList<>();
 		for (Bill b : found) {
+			if (scope != null && !Pay1Privileges.run(() -> Pay1Status.inScope(b, scope))) {
+				continue;
+			}
 			Map<String, Object> row = new LinkedHashMap<>();
 			row.put("uuid", b.getUuid());
 			row.put("receiptNumber", b.getReceiptNumber());
@@ -371,6 +378,12 @@ public class Pay1RestController extends BaseRestController {
 		Bill bill = Context.getService(BillService.class).getBillByUuid(billUuid);
 		if (bill == null) {
 			return error(HttpStatus.NOT_FOUND, "No bill " + billUuid);
+		}
+		if (!seesAllPhcs()) {
+			ResponseEntity<Object> outside = Pay1Privileges.run(() -> checkPhc(bill));
+			if (outside != null) {
+				return outside;
+			}
 		}
 		Pay1BillBuilder.Built built = new Pay1BillBuilder(Pay1Settings.load(), Pay1Mapping.load()).build(bill);
 		Map<String, Object> out = new LinkedHashMap<>();
@@ -453,8 +466,9 @@ public class Pay1RestController extends BaseRestController {
 	
 	/**
 	 * Hands one bill to Pay1 now (or returns what Pay1 already holds for it). Administrators may send
-	 * any bill; pharmacy and lab users ("View Cashier Bills", or "Get Orders" for the lab) only an
-	 * unpaid bill of a Pay1 visit at the PHC they logged in at ("Send to Pay1 now" / "Send again").
+	 * any bill (of their login PHC, unless superuser); pharmacy and lab users ("View Cashier Bills", or
+	 * "Get Orders" for the lab) only an unpaid bill of a Pay1 visit at the PHC they logged in at ("Send
+	 * to Pay1 now" / "Send again").
 	 */
 	@RequestMapping(value = "/send", method = RequestMethod.POST)
 	@ResponseBody
@@ -470,6 +484,12 @@ public class Pay1RestController extends BaseRestController {
 			return error(HttpStatus.NOT_FOUND, "No bill " + body.get("bill"));
 		}
 		if (admin) {
+			if (!seesAllPhcs()) {
+				ResponseEntity<Object> denied = Pay1Privileges.run(() -> checkPhc(bill));
+				if (denied != null) {
+					return denied;
+				}
+			}
 			try {
 				return new ResponseEntity<Object>(invoice(new Pay1Sender().send(bill)), HttpStatus.OK);
 			}
@@ -519,18 +539,27 @@ public class Pay1RestController extends BaseRestController {
 				return error(HttpStatus.BAD_REQUEST, "Unknown status " + status);
 			}
 		}
-		List<Map<String, Object>> out = new ArrayList<>();
-		for (Pay1Invoice i : Context.getService(Pay1InvoiceService.class).getPay1Invoices(st, null,
-		    Math.max(1, Math.min(limit, 500)))) {
-			out.add(invoice(i));
+		final org.openmrs.Location scope = seesAllPhcs() ? null : Context.getUserContext().getLocation();
+		if (scope == null && !seesAllPhcs()) {
+			return error(HttpStatus.FORBIDDEN, "Log in at your PHC to see its Pay1 bills");
 		}
-		return new ResponseEntity<Object>(out, HttpStatus.OK);
+		final Pay1InvoiceStatus wanted = st;
+		return Pay1Privileges.run(() -> {
+			List<Map<String, Object>> out = new ArrayList<>();
+			for (Pay1Invoice i : Context.getService(Pay1InvoiceService.class).getPay1Invoices(wanted, null,
+			    Math.max(1, Math.min(limit, 500)))) {
+				if (scope == null || Pay1Status.inScope(i.getBill(), scope)) {
+					out.add(invoice(i));
+				}
+			}
+			return new ResponseEntity<Object>(out, HttpStatus.OK);
+		});
 	}
 	
 	/**
-	 * Asks Pay1 now whether one bill was paid ("Check payment now"). Administrators may check any bill;
-	 * pharmacy and lab users a bill of the PHC they logged in at, at most once every
-	 * {@value #RECHECK_SECONDS} seconds per bill.
+	 * Asks Pay1 now whether one bill was paid ("Check payment now"). Administrators may check any bill
+	 * (of their login PHC, unless superuser); pharmacy and lab users a bill of the PHC they logged in
+	 * at, at most once every {@value #RECHECK_SECONDS} seconds per bill.
 	 */
 	@RequestMapping(value = "/check", method = RequestMethod.POST)
 	@ResponseBody
@@ -546,6 +575,12 @@ public class Pay1RestController extends BaseRestController {
 			return error(HttpStatus.NOT_FOUND, "No Pay1 bill " + body.get("invoice"));
 		}
 		if (admin) {
+			if (!seesAllPhcs()) {
+				ResponseEntity<Object> denied = Pay1Privileges.run(() -> checkPhc(invoice.getBill()));
+				if (denied != null) {
+					return denied;
+				}
+			}
 			return new ResponseEntity<Object>(invoice(new Pay1Checker().check(invoice)), HttpStatus.OK);
 		}
 		return Pay1Privileges.run(() -> {
@@ -621,8 +656,8 @@ public class Pay1RestController extends BaseRestController {
 		if (!viewBills && !(StringUtils.isNotBlank(orderUuid) && Context.hasPrivilege("Get Orders"))) {
 			return error(HttpStatus.FORBIDDEN, "Viewing bills needs the privilege \"View Cashier Bills\"");
 		}
-		final org.openmrs.Location scope = isAdmin() ? null : Context.getUserContext().getLocation();
-		if (scope == null && !isAdmin() && !Context.getAuthenticatedUser().isSuperUser()) {
+		final org.openmrs.Location scope = seesAllPhcs() ? null : Context.getUserContext().getLocation();
+		if (scope == null && !seesAllPhcs()) {
 			return error(HttpStatus.FORBIDDEN, "Log in at your PHC to see its Pay1 bills");
 		}
 		return Pay1Privileges.run(() -> {
@@ -705,8 +740,9 @@ public class Pay1RestController extends BaseRestController {
 		if (!Context.isAuthenticated()) {
 			throw new APIAuthenticationException("Log in first");
 		}
-		boolean admin = Context.getAuthenticatedUser().isSuperUser() || Context.hasPrivilege(PRIVILEGE);
-		if (!admin && !Context.hasPrivilege(org.openmrs.module.billing.api.util.PrivilegeConstants.VIEW_BILLS)) {
+		boolean admin = seesAllPhcs();
+		if (!admin && !Context.hasPrivilege(org.openmrs.module.billing.api.util.PrivilegeConstants.VIEW_BILLS)
+		        && !Context.hasPrivilege(PRIVILEGE)) {
 			return error(HttpStatus.FORBIDDEN, "The Pay1 reconciliation needs the privilege \"View Cashier Bills\"");
 		}
 		org.openmrs.Location scope;
@@ -873,6 +909,14 @@ public class Pay1RestController extends BaseRestController {
 	
 	private static boolean isAdmin() {
 		return Context.getAuthenticatedUser().isSuperUser() || Context.hasPrivilege(PRIVILEGE);
+	}
+	
+	/**
+	 * Bills and patients of every PHC: a superuser only. Everyone else, even with "Manage Global
+	 * Properties" (the shared "Privilege Level: High" logins have it), sees the PHC they logged in at.
+	 */
+	private static boolean seesAllPhcs() {
+		return Context.getAuthenticatedUser().isSuperUser();
 	}
 	
 	/**
