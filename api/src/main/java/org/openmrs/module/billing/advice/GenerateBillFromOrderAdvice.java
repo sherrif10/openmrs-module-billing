@@ -47,7 +47,8 @@ import java.util.stream.Collectors;
  * point of the system; 2) a drug with no stock item is billed through the enabled billable service
  * of its concept, as test orders are. 2026-11-05: the automatic bill is made with the privileges
  * below for the duration of this advice only, so orders signed by OPD/records users (who lack them)
- * are billed too; before, the stock lookup failed and no bill was made.
+ * are billed too; before, the stock lookup failed and no bill was made. 2026-12-11 (Pay1 gap H): a
+ * lab test joins the open lab bill of its visit when {@link LabBills} says so.
  */
 public class GenerateBillFromOrderAdvice implements AfterReturningAdvice {
 	
@@ -299,8 +300,18 @@ public class GenerateBillFromOrderAdvice implements AfterReturningAdvice {
 			List<Provider> providers = new ArrayList<>(Context.getProviderService().getProvidersByPerson(user.getPerson()));
 			
 			if (!providers.isEmpty()) {
+				CashPoint cashPoint = findCashPoint(order);
+				Bill labBill = order instanceof TestOrder ? LabBills.openBillFor((TestOrder) order, cashPoint, new Date())
+				        : null;
+				if (labBill != null) {
+					// gap H: the visit's tests go on one bill (one payment at the Pay1 terminal)
+					billLineItem.setLineItemOrder(labBill.getLineItems().size());
+					labBill.addLineItem(billLineItem);
+					billService.saveBill(labBill);
+					return;
+				}
 				activeBill.setCashier(providers.get(0));
-				activeBill.setCashPoint(findCashPoint(order));
+				activeBill.setCashPoint(cashPoint);
 				activeBill.addLineItem(billLineItem);
 				activeBill.setStatus(BillStatus.PENDING);
 				billService.saveBill(activeBill);

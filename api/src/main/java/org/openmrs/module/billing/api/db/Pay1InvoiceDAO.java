@@ -38,4 +38,7 @@ public interface Pay1InvoiceDAO {
 	List<Pay1Invoice> getFailedInvoicesToRetry(int maxAttempts, int limit);
 	
 	List<Bill> getBillsByOrder(org.openmrs.Order order);
+	
+	List<Bill> getOpenBills(org.openmrs.Patient patient, org.openmrs.module.billing.api.model.CashPoint cashPoint,
+	        Date createdSince);
 }

@@ -50,6 +50,19 @@
 		<class>${project.parent.groupId}.${project.parent.artifactId}.advice.Pay1LabGateAdvice</class>
 	</advice>
 
+	<!-- MediHealth Pay1 gap H: a rejected or stopped test comes off its unsent lab bill -->
+	<advice>
+		<point>org.openmrs.api.OrderService</point>
+		<class>${project.parent.groupId}.${project.parent.artifactId}.advice.LabTestStoppedAdvice</class>
+	</advice>
+
+	<globalProperty>
+		<property>${project.parent.artifactId}.labTestsOnOneBill</property>
+		<defaultValue>pay1</defaultValue>
+		<description>MediHealth: lab tests ordered for the same visit go on one bill, so the patient pays once.
+			pay1 = only visits paid with Pay1 (default); all = every visit; off = one bill per test.</description>
+	</globalProperty>
+
 	<globalProperty>
 		<property>${project.parent.artifactId}.pay1.requirePaymentBeforeLab</property>
 		<defaultValue>true</defaultValue>

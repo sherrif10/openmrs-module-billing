@@ -22,13 +22,14 @@ import java.text.DecimalFormat;
  * <p>
  * A test with nothing to pay (no price, exempted) and visits paid another way are never blocked; a
  * bill paid any way (Pay1 or the cashier) unblocks it. Rejecting a test is never blocked. Global
- * property {@value #REQUIRE_PAYMENT} = false switches the rule off.
+ * property {@value #REQUIRE_PAYMENT} = false switches the rule off. 2026-12-11 (gap H): the visit's
+ * tests share one bill, so the message says how many tests the amount covers.
  */
 public final class Pay1LabGate {
 	
 	public static final String REQUIRE_PAYMENT = "billing.pay1.requirePaymentBeforeLab";
 	
-	static final String NOT_PAID = "Not paid yet: %s is on Pay1 bill %s (NGN %s). The patient pays it at the "
+	static final String NOT_PAID = "Not paid yet: %s is on Pay1 bill %s (NGN %s%s). The patient pays it at the "
 	        + "Pay1 terminal or with the Pay1 app; start the test when it shows Paid.";
 	
 	private Pay1LabGate() {
@@ -67,7 +68,27 @@ public final class Pay1LabGate {
 			return null;
 		}
 		String test = real.getConcept() != null ? real.getConcept().getDisplayString() : "This test";
-		return String.format(NOT_PAID, test, Pay1BillBuilder.invoiceId(unpaid), money(unpaid.getTotal()));
+		int tests = testsOn(unpaid);
+		return String.format(NOT_PAID, test, Pay1BillBuilder.invoiceId(unpaid), money(unpaid.getTotal()),
+		    tests > 1 ? " for " + tests + " tests" : "");
+	}
+	
+	/** How many different tests are charged on the bill (lines not voided or exempted). */
+	static int testsOn(Bill bill) {
+		java.util.Set<Integer> orders = new java.util.HashSet<>();
+		if (bill.getLineItems() != null) {
+			for (BillLineItem line : bill.getLineItems()) {
+				if (line == null || Boolean.TRUE.equals(line.getVoided()) || line.getOrder() == null
+				        || line.getPaymentStatus() == BillStatus.EXEMPTED) {
+					continue;
+				}
+				Order o = HibernateUtil.getRealObjectFromProxy(line.getOrder());
+				if (o instanceof TestOrder && o.getId() != null) {
+					orders.add(o.getId());
+				}
+			}
+		}
+		return orders.size();
 	}
 	
 	/**

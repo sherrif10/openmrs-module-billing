@@ -183,4 +183,23 @@ public class Pay1InvoiceDAOImpl implements Pay1InvoiceDAO {
 		            Bill.class)
 		        .setParameter("order", order).list();
 	}
+	
+	/**
+	 * Unpaid bills (not voided) of the patient at the cash point made since the given time that Pay1
+	 * never received and nobody paid anything on, newest first: the bills a new lab test may still
+	 * join.
+	 */
+	@Override
+	public List<Bill> getOpenBills(org.openmrs.Patient patient, org.openmrs.module.billing.api.model.CashPoint cashPoint,
+	        Date createdSince) {
+		return sessionFactory.getCurrentSession()
+		        .createQuery("from Bill b where b.voided = false and b.status = :pending and b.patient = :patient"
+		                + " and b.cashPoint = :cashPoint and b.dateCreated >= :since"
+		                + " and not exists (from Pay1Invoice i where i.bill = b)"
+		                + " and not exists (from Payment p where p.bill = b and p.voided = false)"
+		                + " order by b.dateCreated desc, b.id desc",
+		            Bill.class)
+		        .setParameter("pending", BillStatus.PENDING).setParameter("patient", patient)
+		        .setParameter("cashPoint", cashPoint).setParameter("since", createdSince).setMaxResults(10).list();
+	}
 }

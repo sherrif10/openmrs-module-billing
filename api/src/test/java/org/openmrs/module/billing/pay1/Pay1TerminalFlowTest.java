@@ -136,4 +136,65 @@ public class Pay1TerminalFlowTest {
 		i.setDateChanged(new Date(lastTry));
 		return i;
 	}
+	
+	@Test
+	public void theNotPaidMessageSaysHowManyTestsTheBillCovers() {
+		Bill bill = new Bill();
+		bill.setStatus(BillStatus.PENDING);
+		assertEquals(0, Pay1LabGate.testsOn(bill));
+		bill.addLineItem(labLine(1, 1000, false, BillStatus.PENDING));
+		assertEquals(1, Pay1LabGate.testsOn(bill));
+		bill.addLineItem(labLine(2, 600, false, BillStatus.PENDING));
+		bill.addLineItem(labLine(2, 600, false, BillStatus.PENDING)); // same test twice counts once
+		bill.addLineItem(labLine(3, 2000, true, BillStatus.PENDING)); // taken off
+		bill.addLineItem(labLine(4, 500, false, BillStatus.EXEMPTED)); // nothing to pay
+		assertEquals(2, Pay1LabGate.testsOn(bill));
+	}
+	
+	@Test
+	public void aRejectedOrStoppedTestIsFlaggedOnTheBill() {
+		assertNull(Pay1Status.stopped(null));
+		TestOrder test = new TestOrder();
+		assertNull(Pay1Status.stopped(test));
+		test.setFulfillerStatus(Order.FulfillerStatus.DECLINED);
+		assertEquals("REJECTED", Pay1Status.stopped(test));
+		
+		TestOrder done = new TestOrder();
+		done.setFulfillerStatus(Order.FulfillerStatus.COMPLETED);
+		setDateStopped(done);
+		assertNull("finished tests are not flagged", Pay1Status.stopped(done));
+		TestOrder stopped = new TestOrder();
+		setDateStopped(stopped);
+		assertEquals("STOPPED", Pay1Status.stopped(stopped));
+		TestOrder voided = new TestOrder();
+		voided.setVoided(true);
+		assertEquals("VOIDED", Pay1Status.stopped(voided));
+		
+		org.openmrs.DrugOrder drug = new org.openmrs.DrugOrder();
+		setDateStopped(drug);
+		assertNull("drugs end when dispensed", Pay1Status.stopped(drug));
+	}
+	
+	private static void setDateStopped(Order order) {
+		try {
+			java.lang.reflect.Field f = Order.class.getDeclaredField("dateStopped");
+			f.setAccessible(true);
+			f.set(order, new Date());
+		}
+		catch (ReflectiveOperationException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+	
+	private static BillLineItem labLine(int orderId, int price, boolean voided, BillStatus status) {
+		TestOrder order = new TestOrder();
+		order.setOrderId(orderId);
+		BillLineItem line = new BillLineItem();
+		line.setOrder(order);
+		line.setPrice(new BigDecimal(price));
+		line.setQuantity(1);
+		line.setVoided(voided);
+		line.setPaymentStatus(status);
+		return line;
+	}
 }

@@ -141,8 +141,31 @@ public final class Pay1Status {
 			BigDecimal price = line.getPrice() == null ? BigDecimal.ZERO : line.getPrice();
 			item.put("total", price.multiply(BigDecimal.valueOf(line.getQuantity() == null ? 0 : line.getQuantity())));
 			item.put("order", line.getOrder() == null ? null : line.getOrder().getUuid());
+			item.put("stopped", stopped(line.getOrder()));
 			out.add(item);
 		}
 		return out;
+	}
+	
+	/**
+	 * Why the item's lab test will not be carried out (REJECTED by the lab, STOPPED, VOIDED), or null.
+	 * Shown on the bill so staff know the patient may be owed a refund for it.
+	 */
+	static String stopped(org.openmrs.Order line) {
+		org.openmrs.Order order = line == null ? null
+		        : org.openmrs.api.db.hibernate.HibernateUtil.getRealObjectFromProxy(line);
+		if (!(order instanceof org.openmrs.TestOrder)) {
+			return null; // drug orders end when dispensed; only tests are flagged
+		}
+		if (Boolean.TRUE.equals(order.getVoided())) {
+			return "VOIDED";
+		}
+		if (order.getFulfillerStatus() == org.openmrs.Order.FulfillerStatus.DECLINED) {
+			return "REJECTED";
+		}
+		if (order.getDateStopped() != null && order.getFulfillerStatus() != org.openmrs.Order.FulfillerStatus.COMPLETED) {
+			return "STOPPED";
+		}
+		return null;
 	}
 }
