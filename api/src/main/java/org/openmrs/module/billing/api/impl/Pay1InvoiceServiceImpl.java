@@ -104,4 +104,14 @@ public class Pay1InvoiceServiceImpl extends BaseOpenmrsService implements Pay1In
 	public List<Bill> getBillsByOrder(org.openmrs.Order order) {
 		return order == null ? java.util.Collections.<Bill> emptyList() : dao.getBillsByOrder(order);
 	}
+	
+	@Override
+	@Transactional(readOnly = true)
+	public List<Bill> getOpenBills(org.openmrs.Patient patient, org.openmrs.module.billing.api.model.CashPoint cashPoint,
+	        Date createdSince) {
+		if (patient == null || cashPoint == null || createdSince == null) {
+			return java.util.Collections.<Bill> emptyList();
+		}
+		return dao.getOpenBills(patient, cashPoint, createdSince);
+	}
 }

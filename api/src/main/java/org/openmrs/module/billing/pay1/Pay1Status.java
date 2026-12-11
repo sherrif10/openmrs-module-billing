@@ -66,8 +66,12 @@ public final class Pay1Status {
 		m.put("datePaid", i == null ? null : i.getDatePaid());
 		m.put("paymentMethod", i == null ? null : i.getPaymentMethod());
 		m.put("paymentReference", i == null ? null : i.getPaymentReference());
-		m.put("problem", i == null ? null : i.getLastError());
-		m.put("problemKind", problemKind(st, i == null ? null : i.getLastError()));
+		String problem = i == null ? null : i.getLastError();
+		if (StringUtils.isBlank(problem) && st == Pay1InvoiceStatus.PENDING) {
+			problem = changedSinceSent(i.getAmount(), b.getTotal());
+		}
+		m.put("problem", problem);
+		m.put("problemKind", problemKind(st, problem));
 		m.put("autoSend", sending.isAutoSend());
 		boolean connected = Pay1Settings.load().problem() == null;
 		m.put("canSend",
@@ -141,8 +145,66 @@ public final class Pay1Status {
 			BigDecimal price = line.getPrice() == null ? BigDecimal.ZERO : line.getPrice();
 			item.put("total", price.multiply(BigDecimal.valueOf(line.getQuantity() == null ? 0 : line.getQuantity())));
 			item.put("order", line.getOrder() == null ? null : line.getOrder().getUuid());
+			item.put("stopped", stopped(line.getOrder()));
 			out.add(item);
 		}
 		return out;
+	}
+	
+	/**
+	 * Why the item's lab test will not be carried out (REJECTED by the lab, STOPPED, VOIDED), or null.
+	 * Shown on the bill so staff know the patient may be owed a refund for it.
+	 */
+	static String stopped(org.openmrs.Order line) {
+		org.openmrs.Order order = line == null ? null
+		        : org.openmrs.api.db.hibernate.HibernateUtil.getRealObjectFromProxy(line);
+		if (!(order instanceof org.openmrs.TestOrder)) {
+			return null; // drug orders end when dispensed; only tests are flagged
+		}
+		if (Boolean.TRUE.equals(order.getVoided())) {
+			return "VOIDED";
+		}
+		if (order.getFulfillerStatus() == org.openmrs.Order.FulfillerStatus.DECLINED) {
+			return "REJECTED";
+		}
+		if (order.getDateStopped() != null && order.getFulfillerStatus() != org.openmrs.Order.FulfillerStatus.COMPLETED) {
+			return "STOPPED";
+		}
+		return null;
+	}
+	
+	/**
+	 * Gap H: a lab bill can still gain or lose a test while it is being sent. When the bill no longer
+	 * matches what Pay1 holds, says what the patient pays where (null when they match).
+	 */
+	static String changedSinceSent(BigDecimal sent, BigDecimal now) {
+		if (sent == null || now == null || cents(sent).compareTo(cents(now)) == 0) {
+			return null;
+		}
+		String head = "The bill changed after it went to Pay1: Pay1 holds NGN " + Pay1LabGate.money(sent)
+		        + ", the bill is now NGN " + Pay1LabGate.money(now) + ". ";
+		return now.compareTo(sent) > 0
+		        ? head + "The patient pays NGN " + Pay1LabGate.money(sent) + " on Pay1 and the other NGN "
+		                + Pay1LabGate.money(now.subtract(sent)) + " at the cashier."
+		        : head + "If the patient pays on Pay1, refund NGN " + Pay1LabGate.money(sent.subtract(now)) + ".";
+	}
+	
+	/**
+	 * After a Pay1 payment: what is left to collect or refund when the bill changed (null when not).
+	 */
+	static String changedAfterPaid(BigDecimal paid, BigDecimal total) {
+		if (paid == null || total == null || cents(paid).compareTo(cents(total)) == 0) {
+			return null;
+		}
+		String head = "Paid on Pay1 NGN " + Pay1LabGate.money(paid) + ", but the bill is NGN " + Pay1LabGate.money(total)
+		        + " in MediHealth (it changed after it went to Pay1): ";
+		return total.compareTo(paid) > 0
+		        ? head + "collect the other NGN " + Pay1LabGate.money(total.subtract(paid))
+		                + " at the cashier before the rest is done."
+		        : head + "refund NGN " + Pay1LabGate.money(paid.subtract(total)) + ".";
+	}
+	
+	private static BigDecimal cents(BigDecimal a) {
+		return a.setScale(2, java.math.RoundingMode.HALF_UP);
 	}
 }

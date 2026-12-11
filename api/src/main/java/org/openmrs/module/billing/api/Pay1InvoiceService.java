@@ -79,4 +79,12 @@ public interface Pay1InvoiceService extends OpenmrsService {
 	/** Bills (not voided) holding a line for this order (a lab test's bill). */
 	@Authorized({ PrivilegeConstants.VIEW_BILLS })
 	List<Bill> getBillsByOrder(org.openmrs.Order order);
+	
+	/**
+	 * Unpaid bills of the patient at the cash point made since the given time that Pay1 never received
+	 * and nobody paid on, newest first (the bills a new lab test may join).
+	 */
+	@Authorized({ PrivilegeConstants.VIEW_BILLS })
+	List<Bill> getOpenBills(org.openmrs.Patient patient, org.openmrs.module.billing.api.model.CashPoint cashPoint,
+	        Date createdSince);
 }
