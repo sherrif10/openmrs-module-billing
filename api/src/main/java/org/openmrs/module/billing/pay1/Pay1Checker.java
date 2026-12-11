@@ -116,8 +116,12 @@ public class Pay1Checker {
 			invoice.setLastError(
 			    "Paid on Pay1, but the bill was already PAID in MediHealth: possible double payment, check it");
 		} else {
-			recordPayment(bill, invoice.getAmount() != null ? invoice.getAmount() : paid);
-			if (expired) {
+			BigDecimal recorded = invoice.getAmount() != null ? invoice.getAmount() : paid;
+			recordPayment(bill, recorded);
+			String changed = Pay1Status.changedAfterPaid(recorded, bill.getTotal());
+			if (changed != null) {
+				invoice.setLastError(changed); // gap H: the lab bill changed while it was being sent
+			} else if (expired) {
 				invoice.setLastError(
 				    "Paid on Pay1 after it had expired in MediHealth; the payment was recorded on the bill");
 			}

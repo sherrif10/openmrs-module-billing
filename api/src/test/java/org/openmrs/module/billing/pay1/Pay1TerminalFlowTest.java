@@ -197,4 +197,28 @@ public class Pay1TerminalFlowTest {
 		line.setPaymentStatus(status);
 		return line;
 	}
+	
+	@Test
+	public void aBillThatChangedAfterItWentToPay1SaysWhatToCollectOrRefund() {
+		assertNull(Pay1Status.changedSinceSent(new BigDecimal("1600"), new BigDecimal("1600.00")));
+		assertNull(Pay1Status.changedSinceSent(null, new BigDecimal("1600")));
+		assertEquals(
+		    "The bill changed after it went to Pay1: Pay1 holds NGN 1,000, the bill is now NGN 1,600. "
+		            + "The patient pays NGN 1,000 on Pay1 and the other NGN 600 at the cashier.",
+		    Pay1Status.changedSinceSent(new BigDecimal("1000"), new BigDecimal("1600")));
+		assertEquals(
+		    "The bill changed after it went to Pay1: Pay1 holds NGN 3,600, the bill is now NGN 1,600. "
+		            + "If the patient pays on Pay1, refund NGN 2,000.",
+		    Pay1Status.changedSinceSent(new BigDecimal("3600"), new BigDecimal("1600")));
+		
+		assertNull(Pay1Status.changedAfterPaid(new BigDecimal("1600.00"), new BigDecimal("1600")));
+		assertEquals(
+		    "Paid on Pay1 NGN 1,000, but the bill is NGN 1,600 in MediHealth (it changed after it went to "
+		            + "Pay1): collect the other NGN 600 at the cashier before the rest is done.",
+		    Pay1Status.changedAfterPaid(new BigDecimal("1000"), new BigDecimal("1600")));
+		assertEquals(
+		    "Paid on Pay1 NGN 3,600, but the bill is NGN 1,600 in MediHealth (it changed after it went to "
+		            + "Pay1): refund NGN 2,000.",
+		    Pay1Status.changedAfterPaid(new BigDecimal("3600"), new BigDecimal("1600")));
+	}
 }
