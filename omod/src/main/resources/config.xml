@@ -64,6 +64,13 @@
 	</globalProperty>
 
 	<globalProperty>
+		<property>${project.parent.artifactId}.pay1.useGeneralBillerId</property>
+		<defaultValue>false</defaultValue>
+		<description>MediHealth Pay1: false (default) = a PHC without its own Pay1 Biller ID is not sent to Pay1
+			and Pay1 cannot be chosen at Start visit there; true = such a PHC uses the general Biller ID.</description>
+	</globalProperty>
+
+	<globalProperty>
 		<property>${project.parent.artifactId}.pay1.requirePaymentBeforeLab</property>
 		<defaultValue>true</defaultValue>
 		<description>MediHealth Pay1: on a visit paid with Pay1, the lab can start (pick) a priced test only after

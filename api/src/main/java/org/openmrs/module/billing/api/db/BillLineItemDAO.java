@@ -32,4 +32,9 @@ public interface BillLineItemDAO {
 	@Nullable
 	BillLineItem getBillLineItemByUuid(@Nonnull String uuid);
 	
+	/**
+	 * The stored total (price x quantity) of the bill's lines that are not voided, without unsaved
+	 * changes.
+	 */
+	java.math.BigDecimal getPersistedTotal(@Nonnull Integer billId);
 }

@@ -46,4 +46,10 @@ public class BillLineItemServiceImpl extends BaseOpenmrsService implements BillL
 		}
 		return billLineItemDAO.getBillLineItemByUuid(uuid);
 	}
+	
+	@Override
+	@Transactional(readOnly = true)
+	public java.math.BigDecimal getPersistedTotal(Integer billId) {
+		return billId == null ? java.math.BigDecimal.ZERO : billLineItemDAO.getPersistedTotal(billId);
+	}
 }

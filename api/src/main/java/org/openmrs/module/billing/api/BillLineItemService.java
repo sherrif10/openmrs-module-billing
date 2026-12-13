@@ -38,4 +38,10 @@ public interface BillLineItemService extends OpenmrsService {
 	@Nullable
 	BillLineItem getBillLineItemByUuid(String uuid);
 	
+	/**
+	 * MediHealth (Pay1 gap G): the stored total of the bill's lines that are not voided, ignoring
+	 * unsaved changes (to tell whether a save changes the lines of a bill Pay1 holds). Not
+	 * privilege-checked, like {@link #getPersistedLineItemIds}: it runs inside every bill save.
+	 */
+	java.math.BigDecimal getPersistedTotal(Integer billId);
 }

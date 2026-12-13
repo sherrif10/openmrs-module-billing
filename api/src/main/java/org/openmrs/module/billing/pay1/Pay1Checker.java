@@ -57,7 +57,7 @@ public class Pay1Checker {
 		Map<String, Object> req = new LinkedHashMap<>();
 		req.put("paymentType", "INVOICE");
 		req.put("reference", invoice.getInvoiceId());
-		Pay1Client.Result result = new Pay1Client(Pay1Settings.load()).post(VALIDATE_PATH, req);
+		Pay1Client.Result result = new Pay1Client(Pay1Settings.forBill(bill)).post(VALIDATE_PATH, req);
 		invoice.setDateLastChecked(new Date());
 		if (!result.ok()) {
 			if (StringUtils.containsIgnoreCase(result.pay1Message(), "expired")) {

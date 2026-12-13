@@ -1,6 +1,7 @@
 package org.openmrs.module.billing.pay1;
 
 import org.apache.commons.lang3.StringUtils;
+import org.openmrs.Location;
 import org.openmrs.Patient;
 import org.openmrs.PersonAttribute;
 import org.openmrs.User;
@@ -8,6 +9,7 @@ import org.openmrs.Visit;
 import org.openmrs.VisitAttribute;
 import org.openmrs.annotation.Handler;
 import org.openmrs.api.APIException;
+import org.openmrs.api.context.Context;
 import org.openmrs.api.handler.SaveHandler;
 
 import java.util.Date;
@@ -24,6 +26,11 @@ public class Pay1VisitSaveHandler implements SaveHandler<Visit> {
 	public static final String NO_PHONE = "Pay1 needs a phone number for the patient's Pay1 account (the patient's own, "
 	        + "or the next of kin's for a child). Add it to the patient's details, or choose another payment method.";
 	
+	public static final String NOT_SET_UP = "Pay1 is not set up at {phc} yet (it has no Pay1 Biller ID), so the patient "
+	        + "could not pay at the terminal. Choose another payment method, or ask the administrator to finish the Pay1 set-up.";
+	
+	static final String GET_GLOBAL_PROPERTIES = "Get Global Properties";
+	
 	@Override
 	public void handle(Visit visit, User creator, Date dateCreated, String other) {
 		if (visit == null || visit.getPatient() == null || !newPay1Method(visit)) {
@@ -32,6 +39,29 @@ public class Pay1VisitSaveHandler implements SaveHandler<Visit> {
 		if (!hasPhone(visit.getPatient())) {
 			throw new APIException(NO_PHONE);
 		}
+		String notSetUp = notSetUpAt(visit.getLocation());
+		if (notSetUp != null) {
+			throw new APIException(notSetUp);
+		}
+	}
+	
+	/**
+	 * Gap F (2026-12-11): why Pay1 cannot be chosen at this PHC (no Pay1 Biller ID, so its bills could
+	 * never reach the terminal), or null. Read with the privilege for settings only, so a records
+	 * clerk's visit is never refused for lack of it.
+	 */
+	static String notSetUpAt(Location location) {
+		Context.addProxyPrivilege(GET_GLOBAL_PROPERTIES);
+		try {
+			Pay1Mapping mapping = Pay1Mapping.load();
+			if (mapping.billerToUse(location, Pay1Settings.load().getBillerId()) != null) {
+				return null;
+			}
+		}
+		finally {
+			Context.removeProxyPrivilege(GET_GLOBAL_PROPERTIES);
+		}
+		return NOT_SET_UP.replace("{phc}", location != null ? location.getName() : "this PHC");
 	}
 	
 	/**

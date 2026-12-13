@@ -20,8 +20,10 @@ import org.openmrs.module.billing.pay1.Pay1BillBuilder;
 import org.openmrs.module.billing.pay1.Pay1Callbacks;
 import org.openmrs.module.billing.pay1.Pay1Checker;
 import org.openmrs.module.billing.pay1.Pay1Client;
+import org.openmrs.module.billing.pay1.Pay1Logins;
 import org.openmrs.module.billing.pay1.Pay1Mapping;
 import org.openmrs.module.billing.pay1.Pay1Privileges;
+import org.openmrs.module.billing.pay1.Pay1Readiness;
 import org.openmrs.module.billing.pay1.Pay1Reconciliation;
 import org.openmrs.module.billing.pay1.Pay1Sender;
 import org.openmrs.module.billing.pay1.Pay1Sending;
@@ -60,6 +62,8 @@ import java.util.Map;
  * <li>POST /ws/rest/v1/billing/api/pay1/settings : save (a blank password keeps the saved one)</li>
  * <li>POST /ws/rest/v1/billing/api/pay1/test : test the saved settings, or the typed ones without
  * saving</li>
+ * <li>GET /ws/rest/v1/billing/api/pay1/readiness : the go-live check (what still has to change
+ * before real use; gap F, 2026-12-11)</li>
  * <li>POST /ws/rest/v1/billing/api/pay1/lookup {"reference"} : the status of one Pay1
  * transaction</li>
  * <li>GET/POST /ws/rest/v1/billing/api/pay1/sending : automatic sending (on/off, from when,
@@ -125,6 +129,9 @@ public class Pay1RestController extends BaseRestController {
 			return denied;
 		}
 		Map<String, Object> typed = body == null ? Collections.<String, Object> emptyMap() : body;
+		if (str(typed.get("phc")) != null) {
+			return testPhcLogin(typed);
+		}
 		Pay1Settings saved = Pay1Settings.load();
 		Pay1Settings s = merged(typed);
 		boolean otherPlace = !StringUtils.equalsIgnoreCase(s.getBaseUrl(), saved.getBaseUrl())
@@ -133,6 +140,44 @@ public class Pay1RestController extends BaseRestController {
 			// never send the saved password to an address or account it was not saved for
 			return error(HttpStatus.BAD_REQUEST, "You changed the address or username: type the password too");
 		}
+		return tested(s);
+	}
+	
+	/**
+	 * Gap F: tests one PHC's own Pay1 login (body {phc, username?, password?}); a blank password uses
+	 * the saved one, but only for the same username.
+	 */
+	private ResponseEntity<Object> testPhcLogin(Map<String, Object> typed) {
+		org.openmrs.Location phc = Context.getLocationService().getLocationByUuid(str(typed.get("phc")));
+		if (phc == null) {
+			return error(HttpStatus.BAD_REQUEST, "Unknown PHC");
+		}
+		Pay1Logins logins = Pay1Logins.load();
+		String savedUser = logins.usernameOf(phc.getUuid());
+		String user = typed.containsKey("username") ? str(typed.get("username")) : savedUser;
+		String password = str(typed.get("password"));
+		if (user == null) {
+			return error(HttpStatus.BAD_REQUEST, "Type " + phc.getName() + "'s Pay1 username first");
+		}
+		if (password == null) {
+			String[] own = logins.ownLogin(phc.getUuid());
+			if (own == null || !user.equals(own[0])) {
+				return error(HttpStatus.BAD_REQUEST, "Type " + phc.getName() + "'s Pay1 password too");
+			}
+			password = own[1];
+		}
+		Pay1Settings s = Pay1Settings.load();
+		s.setUsername(user);
+		s.setPassword(password);
+		s.setBillerId(Pay1Mapping.load().billerToUse(phc, s.getBillerId()));
+		ResponseEntity<Object> r = tested(s);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> out = (Map<String, Object>) r.getBody();
+		out.put("phc", phc.getName());
+		return r;
+	}
+	
+	private static ResponseEntity<Object> tested(Pay1Settings s) {
 		Pay1Client client = new Pay1Client(s);
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("address", s.getBaseUrl());
@@ -231,8 +276,41 @@ public class Pay1RestController extends BaseRestController {
 		}
 		Pay1Mapping m = Pay1Mapping.load();
 		Map<String, Object> out = new LinkedHashMap<>();
+		List<Map<String, Object>> typeList = serviceTypes();
+		for (Map<String, Object> t : typeList) {
+			t.put("pay1Department", m.getDepartments().get(t.get("key")));
+		}
+		out.put("types", typeList);
 		
-		// our service types, with how many priced services each has
+		Pay1Logins logins = Pay1Logins.load();
+		List<Map<String, Object>> phcList = new ArrayList<>();
+		for (Map.Entry<org.openmrs.Location, List<String>> e : phcsWithCashPoints().entrySet()) {
+			String uuid = e.getKey().getUuid();
+			Map<String, Object> p = new LinkedHashMap<>();
+			p.put("uuid", uuid);
+			p.put("name", e.getKey().getName());
+			p.put("cashPoints", e.getValue());
+			p.put("terminalId", m.getTerminals().get(uuid));
+			p.put("billerId", m.getBillers().get(uuid));
+			// gap F: the PHC's own Pay1 login; the password itself never leaves the server
+			p.put("loginUsername", logins.usernameOf(uuid));
+			p.put("loginPasswordSaved", logins.passwordSaved(uuid));
+			phcList.add(p);
+		}
+		out.put("phcs", phcList);
+		out.put("defaultDepartment", m.getDefaultDepartment());
+		out.put("channelName", m.getChannelName());
+		out.put("useGeneralBiller", m.isUseGeneralBiller());
+		
+		// Pay1's own departments, to pick from (needs a working connection)
+		Pay1Client.Result depts = new Pay1Client(Pay1Settings.load()).get("/departments/fetch");
+		out.put("pay1Departments", depts.ok() ? pick(depts, "departmentName") : null);
+		out.put("pay1Check", Pay1Client.summary(depts));
+		return new ResponseEntity<Object>(out, HttpStatus.OK);
+	}
+	
+	/** Our service types (drugs from stock first), each {key, label, services}. */
+	private static List<Map<String, Object>> serviceTypes() {
 		Map<String, Map<String, Object>> types = new LinkedHashMap<>();
 		Map<String, Object> stock = new LinkedHashMap<>();
 		stock.put("key", Pay1Mapping.STOCK_ITEM);
@@ -252,43 +330,50 @@ public class Pay1RestController extends BaseRestController {
 			}
 			t.put("services", (Integer) t.get("services") + 1);
 		}
-		List<Map<String, Object>> typeList = new ArrayList<>();
-		for (Map<String, Object> t : types.values()) {
-			t.put("pay1Department", m.getDepartments().get(t.get("key")));
-			typeList.add(t);
-		}
-		out.put("types", typeList);
-		
-		// PHCs = the locations of the cash points
-		Map<String, Map<String, Object>> phcs = new LinkedHashMap<>();
+		return new ArrayList<>(types.values());
+	}
+	
+	/** PHCs = the locations of the cash points, each with its cash point names. */
+	private static Map<org.openmrs.Location, List<String>> phcsWithCashPoints() {
+		Map<org.openmrs.Location, List<String>> phcs = new LinkedHashMap<>();
 		for (CashPoint cp : Context.getService(CashPointService.class).getCashPoints(CashPointSearch.builder().build(),
 		    null)) {
-			if (cp.getLocation() == null) {
-				continue;
+			if (cp.getLocation() != null) {
+				phcs.computeIfAbsent(cp.getLocation(), k -> new ArrayList<>()).add(cp.getName());
 			}
-			Map<String, Object> p = phcs.get(cp.getLocation().getUuid());
-			if (p == null) {
-				p = new LinkedHashMap<>();
-				p.put("uuid", cp.getLocation().getUuid());
-				p.put("name", cp.getLocation().getName());
-				p.put("cashPoints", new ArrayList<String>());
-				p.put("terminalId", m.getTerminals().get(cp.getLocation().getUuid()));
-				p.put("billerId", m.getBillers().get(cp.getLocation().getUuid()));
-				phcs.put(cp.getLocation().getUuid(), p);
-			}
-			@SuppressWarnings("unchecked")
-			List<String> names = (List<String>) p.get("cashPoints");
-			names.add(cp.getName());
 		}
-		out.put("phcs", new ArrayList<Object>(phcs.values()));
-		out.put("defaultDepartment", m.getDefaultDepartment());
-		out.put("channelName", m.getChannelName());
-		
-		// Pay1's own departments, to pick from (needs a working connection)
-		Pay1Client.Result depts = new Pay1Client(Pay1Settings.load()).get("/departments/fetch");
-		out.put("pay1Departments", depts.ok() ? pick(depts, "departmentName") : null);
-		out.put("pay1Check", Pay1Client.summary(depts));
-		return new ResponseEntity<Object>(out, HttpStatus.OK);
+		return phcs;
+	}
+	
+	/** Gap F (2026-12-11): the go-live check: what still has to change before real patients pay. */
+	@RequestMapping(value = "/readiness", method = RequestMethod.GET)
+	@ResponseBody
+	public ResponseEntity<Object> readiness() {
+		ResponseEntity<Object> denied = checkAccess();
+		if (denied != null) {
+			return denied;
+		}
+		Pay1Settings settings = Pay1Settings.load();
+		Pay1Mapping m = Pay1Mapping.load();
+		Pay1Logins logins = Pay1Logins.load();
+		Pay1Readiness.Inputs in = new Pay1Readiness.Inputs();
+		in.testMode = Pay1Simulator.isOn();
+		in.settingsProblem = settings.problem();
+		in.baseUrl = settings.getBaseUrl();
+		in.callbackUrl = Pay1Sending.callbackUrl();
+		in.autoSend = Pay1Sending.load().isAutoSend();
+		in.useGeneralBiller = m.isUseGeneralBiller();
+		in.generalBillerId = settings.getBillerId();
+		for (Map<String, Object> t : serviceTypes()) {
+			in.types.put(String.valueOf(t.get("key")), String.valueOf(t.get("label")));
+		}
+		in.departments.putAll(m.getDepartments());
+		in.defaultDepartment = m.getDefaultDepartment();
+		for (org.openmrs.Location phc : phcsWithCashPoints().keySet()) {
+			in.phcs.add(new Pay1Readiness.Phc(phc.getUuid(), phc.getName(), m.billerFor(phc), m.terminalFor(phc),
+			        logins.hasOwnLogin(phc)));
+		}
+		return new ResponseEntity<Object>(Pay1Readiness.check(in), HttpStatus.OK);
 	}
 	
 	@RequestMapping(value = "/mapping", method = RequestMethod.POST)
@@ -315,7 +400,20 @@ public class Pay1RestController extends BaseRestController {
 		if (body.containsKey("channelName")) {
 			m.setChannelName(str(body.get("channelName")));
 		}
+		if (body.get("useGeneralBiller") instanceof Boolean) {
+			m.setUseGeneralBiller((Boolean) body.get("useGeneralBiller"));
+		}
 		m.save();
+		if (body.get("logins") instanceof Map) {
+			// gap F: {phc uuid: {username, password}}; a blank password keeps the saved one for the same username
+			Pay1Logins logins = Pay1Logins.load();
+			for (Map.Entry<String, Object> e : ((Map<String, Object>) body.get("logins")).entrySet()) {
+				Map<String, Object> v = e.getValue() instanceof Map ? (Map<String, Object>) e.getValue()
+				        : Collections.<String, Object> emptyMap();
+				logins.set(e.getKey(), str(v.get("username")), str(v.get("password")));
+			}
+			logins.save();
+		}
 		return getMapping();
 	}
 	

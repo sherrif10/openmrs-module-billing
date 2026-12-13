@@ -68,6 +68,11 @@
   #pay1 .tile.ok .v { color:var(--ok); }
   #pay1 select { padding:10px 12px; border:none; border-bottom:1px solid #8d8d8d; background:#f4f4f4; font:inherit; width:100%; }
   #pay1 tr.flag td { background:var(--bad-bg); }
+  #pay1 .golive-head { display:flex; align-items:center; gap:12px; padding:12px 14px; border-left:6px solid var(--line); margin-top:12px; }
+  #pay1 .golive-head.ok { border-left-color:var(--ok); background:var(--ok-bg); } #pay1 .golive-head.bad { border-left-color:var(--bad); background:var(--bad-bg); }
+  #pay1 .golive-head b { font-size:15px; }
+  #pay1 .pill.GREY { background:#e8e8e8; color:#525252; }
+  #pay1 table.map td.login input { min-width:130px; } #pay1 table.map td.login input + input { margin-top:6px; }
   @media print {
     #banner, #userBar, #popupTray, .pay1-bar, #app, #denied, #reconCard .row, #reconCard .grid, #reconMsg { display:none !important; }
     body, #pay1 { background:#fff; } #pay1 main { max-width:none; padding:0; } #pay1 .card { border:none; padding:0; }
@@ -97,13 +102,23 @@
       <div><b id="statusTitle">Not tested yet</b><span id="statusText">Press "Test connection" to check that MediHealth can reach Pay1.</span></div>
     </div>
 
+    <div class="card" id="goLiveCard">
+      <h2>Go-live check</h2>
+      <p class="hint">What still has to change before real patients pay through Pay1. On QA the test values are flagged on purpose:
+        the real Biller IDs, terminal IDs and departments come from Pay1. This only reads the settings below; it changes nothing.</p>
+      <div class="row" style="margin-top:0"><button id="goLiveBtn" class="secondary">Check again</button></div>
+      <div id="goLiveMsg" class="msg"></div>
+      <div id="goLiveBody"></div>
+    </div>
+
     <div class="card">
       <h2>Connection settings</h2>
       <p class="hint">Given by Pay1 when MediHealth is onboarded. The password is stored encrypted on the server and never shown again;
-        leave it empty to keep the saved one.</p>
+        leave it empty to keep the saved one. A PHC with its own Pay1 login (in Departments and terminals) uses that instead.
+        Each PHC needs its own Biller ID there; the general Biller ID is used only if you allow it.</p>
       <div class="grid">
         <div><label for="baseUrl">Pay1 address</label><input id="baseUrl" autocomplete="off" spellcheck="false"></div>
-        <div><label for="billerId">Biller ID</label><input id="billerId" autocomplete="off" spellcheck="false"></div>
+        <div><label for="billerId">General Biller ID (optional)</label><input id="billerId" autocomplete="off" spellcheck="false"></div>
         <div><label for="username">Username</label><input id="username" autocomplete="off" spellcheck="false"></div>
         <div><label for="password">Password <span id="pwSaved"></span></label><input id="password" type="password" autocomplete="new-password"></div>
       </div>
@@ -122,8 +137,9 @@
 
     <div class="card">
       <h2>Departments and terminals</h2>
-      <p class="hint">Every bill line sent to Pay1 must name a Pay1 department, and every PHC needs its Pay1 terminal ID.
-        Pay1 gives these when MediHealth is onboarded. Pick from Pay1's list or type the name exactly as Pay1 gave it.</p>
+      <p class="hint">Every bill line sent to Pay1 must name a Pay1 department, and every PHC needs its own Pay1 Biller ID and terminal ID.
+        Pay1 gives these when MediHealth is onboarded. Pick from Pay1's list or type the name exactly as Pay1 gave it.
+        A PHC without its own Biller ID cannot send bills to Pay1, and Pay1 cannot be chosen at Start visit there.</p>
       <div id="mapMsg" class="msg"></div>
       <div id="mapBody" class="hidden">
         <h3>Our service types → Pay1 department</h3>
@@ -132,10 +148,13 @@
           <div><label for="defaultDepartment">Pay1 department for anything not listed above (optional)</label><input id="defaultDepartment" list="pay1Depts"></div>
           <div><label for="channelName">Channel name sent to Pay1</label><input id="channelName"></div>
         </div>
-        <h3>PHCs → Pay1 terminal ID</h3>
+        <h3>PHCs → Pay1 Biller ID, login and terminal</h3>
+        <p class="hint" style="margin:0 0 4px">Fill in a PHC's own Pay1 login only if Pay1 gave that facility its own account; otherwise leave it empty and the general login is used.
+          Passwords are stored encrypted and never shown again: leave the password empty to keep the saved one, and clear the username to remove a login.</p>
         <div class="scroll"><table class="map" id="phcTable"></table></div>
+        <label class="check" style="margin-top:12px"><input type="checkbox" id="useGeneralBiller"> Let PHCs without their own Biller ID use the general one (not recommended: Pay1 gives one per facility)</label>
         <datalist id="pay1Depts"></datalist>
-        <div class="row"><button id="saveMapBtn">Save departments and terminals</button></div>
+        <div class="row"><button id="saveMapBtn">Save departments, Biller IDs, logins and terminals</button></div>
         <div id="saveMapMsg" class="msg"></div>
       </div>
     </div>
@@ -263,6 +282,7 @@
     else $('app').classList.remove('hidden');
     fill(s);
     loadMapping();
+    if (!reconOnly) loadReadiness();
     loadRecon().catch(function () {});
   }).catch(function (e) {
     if (e && e.login) return fail(e);
@@ -314,6 +334,7 @@
       fill(s);
       $('settingsMsg').className = 'msg ok';
       $('settingsMsg').textContent = 'Saved.' + (s.problem ? ' Still needed: ' + s.problem + '.' : ' Press "Test connection" to check it.');
+      loadReadiness();
     }).catch(function (e) { fail(e, $('settingsMsg')); }).then(function () { busy(false); });
   };
 
@@ -354,12 +375,15 @@
       var reconSel = $('reconPhc'), reconKeep = reconSel.value;
       reconSel.innerHTML = '<option value="">All PHCs</option>' + m.phcs.map(function (p) { return '<option value="' + esc(p.uuid) + '">' + esc(p.name) + '</option>'; }).join('');
       reconSel.value = reconKeep;
-      $('phcTable').innerHTML = '<thead><tr><th>PHC</th><th>Cash points</th><th>Pay1 Biller ID (from Pay1, one per facility)</th><th>Pay1 terminal ID (optional)</th></tr></thead><tbody>' +
+      $('phcTable').innerHTML = '<thead><tr><th>PHC</th><th>Cash points</th><th>Pay1 Biller ID (one per facility)</th><th>Own Pay1 login (optional)</th><th>Pay1 terminal ID</th></tr></thead><tbody>' +
         m.phcs.map(function (p) {
           return '<tr><td>' + esc(p.name) + '</td><td class="small">' + esc(p.cashPoints.join(', ')) +
-            '</td><td><input data-biller="' + esc(p.uuid) + '" value="' + esc(p.billerId || '') + '" placeholder="general Biller ID"></td>' +
-            '<td><input data-phc="' + esc(p.uuid) + '" value="' + esc(p.terminalId || '') + '" placeholder="not set"></td></tr>';
+            '</td><td><input data-biller="' + esc(p.uuid) + '" value="' + esc(p.billerId || '') + '" placeholder="needed to use Pay1" aria-label="Pay1 Biller ID for ' + esc(p.name) + '"></td>' +
+            '<td class="login"><input data-login-user="' + esc(p.uuid) + '" value="' + esc(p.loginUsername || '') + '" placeholder="general login" autocomplete="off" spellcheck="false" aria-label="Pay1 username for ' + esc(p.name) + '">' +
+            '<input type="password" data-login-pw="' + esc(p.uuid) + '" autocomplete="new-password" placeholder="' + (p.loginPasswordSaved ? 'password saved' : 'password') + '" aria-label="Pay1 password for ' + esc(p.name) + '"></td>' +
+            '<td><input data-phc="' + esc(p.uuid) + '" value="' + esc(p.terminalId || '') + '" placeholder="not set" aria-label="Pay1 terminal ID for ' + esc(p.name) + '"></td></tr>';
         }).join('') + '</tbody>';
+      $('useGeneralBiller').checked = !!m.useGeneralBiller;
       $('defaultDepartment').value = m.defaultDepartment || '';
       $('channelName').value = m.channelName || '';
       $('mapBody').classList.remove('hidden');
@@ -370,9 +394,14 @@
     document.querySelectorAll('input[data-biller]').forEach(function (i) { if (i.value.trim()) billers[i.getAttribute('data-biller')] = i.value.trim(); });
     document.querySelectorAll('input[data-type]').forEach(function (i) { if (i.value.trim()) departments[i.getAttribute('data-type')] = i.value.trim(); });
     document.querySelectorAll('input[data-phc]').forEach(function (i) { if (i.value.trim()) terminals[i.getAttribute('data-phc')] = i.value.trim(); });
+    var logins = {};
+    document.querySelectorAll('input[data-login-user]').forEach(function (i) {
+      var uuid = i.getAttribute('data-login-user'), pw = document.querySelector('input[data-login-pw="' + uuid + '"]');
+      logins[uuid] = { username: i.value.trim(), password: pw ? pw.value : '' };
+    });
     $('saveMapBtn').disabled = true; $('saveMapMsg').textContent = '';
-    call('POST', '/mapping', { departments: departments, terminals: terminals, billers: billers, defaultDepartment: $('defaultDepartment').value, channelName: $('channelName').value })
-      .then(function () { $('saveMapMsg').className = 'msg ok'; $('saveMapMsg').textContent = 'Saved.'; loadMapping(); })
+    call('POST', '/mapping', { departments: departments, terminals: terminals, billers: billers, logins: logins, useGeneralBiller: $('useGeneralBiller').checked, defaultDepartment: $('defaultDepartment').value, channelName: $('channelName').value })
+      .then(function () { $('saveMapMsg').className = 'msg ok'; $('saveMapMsg').textContent = 'Saved.'; loadMapping(); loadReadiness(); })
       .catch(function (e) { fail(e, $('saveMapMsg')); })
       .then(function () { $('saveMapBtn').disabled = false; });
   };
@@ -393,6 +422,33 @@
   $('billQ').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('billsBtn').click(); });
 
 
+  // ---- go-live check (gap F): what still has to change before real use
+  var PILL = {
+    biller: { own: ['COMPLETED', 'Own'], general: ['PENDING', 'General'], missing: ['REVERSED', 'Missing'] },
+    login: { own: ['COMPLETED', 'Own'], general: ['GREY', 'General'] },
+    terminal: { set: ['COMPLETED', 'Set'], missing: ['PENDING', 'Missing'], test: ['REVERSED', 'Test value'] }
+  };
+  function pill(kind, v) { var x = (PILL[kind] || {})[v] || ['GREY', v]; return '<span class="pill ' + x[0] + '">' + esc(x[1]) + '</span>'; }
+  function loadReadiness() {
+    $('goLiveMsg').className = 'msg'; $('goLiveMsg').textContent = 'Checking…';
+    return call('GET', '/readiness').then(function (r) {
+      $('goLiveMsg').textContent = '';
+      var html = '<div class="golive-head ' + (r.ready ? 'ok' : 'bad') + '" data-testid="golive-head"><b>' +
+        (r.ready ? 'Ready for real use' : 'Not ready for real use: ' + r.problems + (r.problems === 1 ? ' thing' : ' things') + ' to fix') + '</b></div>';
+      var bad = r.issues.filter(function (i) { return i.level === 'bad'; }), warn = r.issues.filter(function (i) { return i.level !== 'bad'; });
+      if (bad.length) html += '<ul class="issues bad">' + bad.map(function (i) { return '<li>' + esc(i.text) + '</li>'; }).join('') + '</ul>';
+      if (warn.length) html += '<ul class="issues warn">' + warn.map(function (i) { return '<li>' + esc(i.text) + '</li>'; }).join('') + '</ul>';
+      html += '<div class="scroll"><table class="map" id="goLiveTable"><thead><tr><th>PHC</th><th>Biller ID</th><th>Login</th><th>Terminal ID</th><th>Status</th></tr></thead><tbody>' +
+        r.phcs.map(function (p) {
+          return '<tr data-phc-name="' + esc(p.name) + '"><td>' + esc(p.name) + (p.notes.length ? '<div class="small">' + p.notes.map(esc).join('<br>') + '</div>' : '') +
+            '</td><td>' + pill('biller', p.biller) + '</td><td>' + pill('login', p.login) + '</td><td>' + pill('terminal', p.terminal) +
+            '</td><td>' + (p.ready ? '<span class="pill COMPLETED">Ready</span>' : '<span class="pill REVERSED">Not ready</span>') + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+      $('goLiveBody').innerHTML = html;
+    }).catch(function (e) { fail(e, $('goLiveMsg')); });
+  }
+  $('goLiveBtn').onclick = function () { loadReadiness(); };
+
   // ---- step 3: sending bills
   function when(v) { return v ? new Date(v).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : ''; }
   function loadSending() {
@@ -410,6 +466,7 @@
         $('sendFrom').value = s.sendFrom ? s.sendFrom.replace(' ', 'T') : '';
         $('sendMsg').className = 'msg ok';
         $('sendMsg').textContent = s.autoSend ? 'Saved. New bills created from ' + s.sendFrom + ' go to Pay1 ' + s.delayMinutes + ' minute(s) after they are made.' : 'Saved. Automatic sending is off.';
+        loadReadiness();
       }).catch(function (e) { fail(e, $('sendMsg')); }).then(function () { $('saveSendBtn').disabled = false; });
   };
   function loadInvoices() {
