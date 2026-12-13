@@ -35,4 +35,13 @@ public class HibernateBillLineItemDAO implements BillLineItemDAO {
 		return query.getResultStream().findFirst().orElse(null);
 	}
 	
+	@Override
+	public java.math.BigDecimal getPersistedTotal(@Nonnull Integer billId) {
+		Object sum = sessionFactory.getCurrentSession()
+		        .createNativeQuery("SELECT COALESCE(SUM(price * quantity), 0) FROM cashier_bill_line_item"
+		                + " WHERE bill_id = :billId AND voided = false")
+		        .setParameter("billId", billId).getSingleResult();
+		return sum == null ? java.math.BigDecimal.ZERO : new java.math.BigDecimal(sum.toString());
+	}
+	
 }

@@ -41,6 +41,30 @@ public class Pay1Settings {
 		return s;
 	}
 	
+	/** True when the username/password are the PHC's own Pay1 login (gap F), not the general one. */
+	private boolean ownLogin;
+	
+	/** These settings with the PHC's own Pay1 login when it has one ({@link Pay1Logins}). */
+	public static Pay1Settings forPhc(org.openmrs.Location phc) {
+		Pay1Settings s = load();
+		String[] own = phc == null ? null : Pay1Logins.load().loginFor(phc);
+		if (own != null) {
+			s.username = own[0];
+			s.password = own[1];
+			s.ownLogin = true;
+		}
+		return s;
+	}
+	
+	/** The settings to use for a bill: its PHC's own Pay1 login, or the general one. */
+	public static Pay1Settings forBill(org.openmrs.module.billing.api.model.Bill bill) {
+		return forPhc(bill == null || bill.getCashPoint() == null ? null : bill.getCashPoint().getLocation());
+	}
+	
+	public boolean isOwnLogin() {
+		return ownLogin;
+	}
+	
 	/** Saves these settings. A blank password keeps the saved one. */
 	public void save() {
 		set(BASE_URL, baseUrl, "Pay1One API address, e.g. https://pay1one.com/api/v1");

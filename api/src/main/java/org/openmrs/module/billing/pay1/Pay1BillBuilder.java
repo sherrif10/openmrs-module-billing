@@ -48,9 +48,29 @@ public class Pay1BillBuilder {
 		
 		public List<String> warnings = new ArrayList<>();
 		
+		/** True when every line costs NGN 0: there is nothing to pay, so nothing goes to Pay1. */
+		public boolean nothingToPay;
+		
 		public boolean ready() {
 			return problems.isEmpty();
 		}
+	}
+	
+	/** What to do with a bill line: send it, leave it off (NGN 0), or refuse the bill (negative). */
+	enum LineRule {
+		SEND,
+		FREE,
+		NEGATIVE
+	}
+	
+	static final String NOTHING_TO_PAY = "Nothing to pay on Pay1: every line of this bill costs NGN 0";
+	
+	static LineRule lineRule(BigDecimal price, int quantity) {
+		BigDecimal p = price == null ? BigDecimal.ZERO : price;
+		if (p.signum() < 0 || quantity < 0) {
+			return LineRule.NEGATIVE;
+		}
+		return p.signum() == 0 || quantity == 0 ? LineRule.FREE : LineRule.SEND;
 	}
 	
 	private final Pay1Settings settings;
@@ -80,12 +100,11 @@ public class Pay1BillBuilder {
 		Patient patient = bill.getPatient();
 		Location phc = bill.getCashPoint() != null ? bill.getCashPoint().getLocation() : null;
 		String terminal = mapping.terminalFor(phc);
-		String billerId = StringUtils.defaultIfBlank(mapping.billerFor(phc), settings.getBillerId());
+		String billerId = mapping.billerToUse(phc, settings.getBillerId());
 		String customerId = medihealthId(patient);
 		
 		if (StringUtils.isBlank(billerId)) {
-			b.problems.add("No Pay1 Biller ID for " + (phc != null ? phc.getName() : "this PHC")
-			        + " (set the facility's Biller ID, or the general one in Connection settings)");
+			b.problems.add(Pay1Mapping.notSetUp(phc));
 		}
 		if (bill.getCashPoint() == null) {
 			b.problems.add("The bill has no cash point, so its PHC is unknown");
@@ -105,6 +124,7 @@ public class Pay1BillBuilder {
 		
 		List<Map<String, Object>> lines = new ArrayList<>();
 		BigDecimal total = BigDecimal.ZERO;
+		int skipped = 0;
 		if (bill.getLineItems() != null) {
 			for (BillLineItem line : bill.getLineItems()) {
 				if (line == null || Boolean.TRUE.equals(line.getVoided())) {
@@ -115,12 +135,19 @@ public class Pay1BillBuilder {
 				BigDecimal price = line.getPrice() == null ? BigDecimal.ZERO : line.getPrice();
 				int qty = line.getQuantity() == null ? 0 : line.getQuantity();
 				BigDecimal amount = price.multiply(BigDecimal.valueOf(qty));
+				LineRule rule = lineRule(price, qty);
+				if (rule == LineRule.FREE) {
+					// gap G (2026-12-11): a NGN 0 line (free, or no price yet) is left off; the rest still goes
+					b.warnings.add("\"" + description + "\" costs NGN 0 and is left off the Pay1 bill");
+					skipped++;
+					continue;
+				}
+				if (rule == LineRule.NEGATIVE) {
+					b.problems.add("\"" + description + "\" has quantity " + qty + " and price " + plain(price)
+					        + "; Pay1 cannot take a negative amount");
+				}
 				if (department == null) {
 					b.problems.add("No Pay1 department for \"" + description + "\" (" + typeLabel(line) + ")");
-				}
-				if (qty <= 0 || price.signum() <= 0) {
-					b.problems.add("\"" + description + "\" has quantity " + qty + " and price " + plain(price)
-					        + "; Pay1 needs both above zero");
 				}
 				Map<String, Object> l = new LinkedHashMap<>();
 				l.put("LineId", line.getUuid());
@@ -136,7 +163,8 @@ public class Pay1BillBuilder {
 			}
 		}
 		if (lines.isEmpty()) {
-			b.problems.add("The bill has no lines");
+			b.nothingToPay = skipped > 0;
+			b.problems.add(skipped > 0 ? NOTHING_TO_PAY : "The bill has no lines");
 		}
 		
 		Map<String, Object> meta = new LinkedHashMap<>();

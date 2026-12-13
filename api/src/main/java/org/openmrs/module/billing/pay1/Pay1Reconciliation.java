@@ -280,7 +280,7 @@ public class Pay1Reconciliation {
 		Patient pt = b == null ? null : b.getPatient();
 		Map<String, Object> r = new LinkedHashMap<>();
 		r.put("phc", phc == null ? null : phc.getName());
-		r.put("billerId", StringUtils.defaultIfBlank(mapping.billerFor(phc), defaultBiller));
+		r.put("billerId", mapping.billerToUse(phc, defaultBiller));
 		r.put("bill", b == null ? null : b.getUuid());
 		r.put("receiptNumber", b == null ? null : b.getReceiptNumber());
 		r.put("patient", pt == null || pt.getPersonName() == null ? null : pt.getPersonName().getFullName());
@@ -298,7 +298,7 @@ public class Pay1Reconciliation {
 		return byPhc.computeIfAbsent(key, k -> {
 			Map<String, Object> t = new LinkedHashMap<>();
 			t.put("phc", phc == null ? "No PHC" : phc.getName());
-			t.put("billerId", StringUtils.defaultIfBlank(mapping.billerFor(phc), defaultBiller));
+			t.put("billerId", mapping.billerToUse(phc, defaultBiller));
 			t.put("sentCount", 0);
 			t.put("sentAmount", BigDecimal.ZERO);
 			t.put("paidCount", 0);

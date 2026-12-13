@@ -54,7 +54,7 @@ public class Pay1Sender {
 			}
 			throw new IllegalStateException(refusal + ": not sent to Pay1");
 		}
-		Pay1Settings settings = Pay1Settings.load();
+		Pay1Settings settings = Pay1Settings.forBill(bill); // the PHC's own Pay1 login when it has one (gap F)
 		Pay1BillBuilder.Built built = new Pay1BillBuilder(settings, Pay1Mapping.load()).build(bill);
 		if (invoice == null) {
 			invoice = new Pay1Invoice();
@@ -71,6 +71,9 @@ public class Pay1Sender {
 		if (!built.ready()) {
 			invoice.setStatus(Pay1InvoiceStatus.FAILED);
 			invoice.setLastError("Not sent: " + StringUtils.join(built.problems, "; "));
+			if (built.nothingToPay) {
+				invoice.setAttempts(MAX_ATTEMPTS); // nothing to pay: never tried again
+			}
 			return service.savePay1Invoice(invoice);
 		}
 		Pay1Client.Result result = new Pay1Client(settings).post(INITIALIZE_PATH, built.body);

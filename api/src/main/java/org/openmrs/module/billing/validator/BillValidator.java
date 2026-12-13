@@ -1,5 +1,6 @@
 package org.openmrs.module.billing.validator;
 
+import java.math.BigDecimal;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -11,6 +12,10 @@ import org.apache.commons.lang3.StringUtils;
 import org.openmrs.annotation.Handler;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.billing.api.BillLineItemService;
+import org.openmrs.module.billing.api.Pay1InvoiceService;
+import org.openmrs.module.billing.api.model.Pay1Invoice;
+import org.openmrs.module.billing.api.util.PrivilegeConstants;
+import org.openmrs.module.billing.pay1.Pay1BillLock;
 import org.openmrs.module.billing.api.model.Bill;
 import org.openmrs.module.billing.api.model.BillLineItem;
 import org.springframework.validation.Errors;
@@ -36,6 +41,34 @@ public class BillValidator implements Validator {
 			}
 			
 			validateLineItemsNotModified(bill, errors);
+			validateNotChangedAtPay1(bill, errors);
+		}
+	}
+	
+	/**
+	 * MediHealth (Pay1 gap G): the lines of a bill Pay1 holds cannot change ({@link Pay1BillLock}).
+	 * Looked up with the bill privilege for this check only, so any user who may save the bill gets the
+	 * plain refusal rather than a privilege error.
+	 */
+	private void validateNotChangedAtPay1(Bill bill, Errors errors) {
+		if (bill.getId() == null || Boolean.TRUE.equals(bill.getVoided())) {
+			return;
+		}
+		Context.addProxyPrivilege(PrivilegeConstants.VIEW_BILLS);
+		try {
+			// the stored total first: a native query does not flush this save's changes, a later query might
+			BigDecimal stored = Context.getService(BillLineItemService.class).getPersistedTotal(bill.getId());
+			Pay1Invoice invoice = Context.getService(Pay1InvoiceService.class).getPay1InvoiceByBill(bill);
+			if (invoice == null) {
+				return;
+			}
+			String refusal = Pay1BillLock.refusal(bill, invoice, stored);
+			if (refusal != null) {
+				errors.reject("billing.pay1.billAtPay1", null, refusal);
+			}
+		}
+		finally {
+			Context.removeProxyPrivilege(PrivilegeConstants.VIEW_BILLS);
 		}
 	}
 	

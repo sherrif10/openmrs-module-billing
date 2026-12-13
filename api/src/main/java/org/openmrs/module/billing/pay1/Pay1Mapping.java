@@ -20,7 +20,9 @@ import java.util.Map;
  * department name</li>
  * <li>terminals: PHC location uuid → the Pay1 terminal ID of that PHC (optional for Pay1)</li>
  * <li>billers: PHC location uuid → the Pay1 Biller ID of that facility (Pay1 gives one per
- * facility); the global Biller ID is used for a PHC without its own</li>
+ * facility). 2026-12-11 (gap F): a PHC without its own is not sent to Pay1 (it used to fall back
+ * silently to the general Biller ID); global property {@value #USE_GENERAL_BILLER} = true brings
+ * the fallback back</li>
  * <li>default department: used for a service type that is not listed (empty = such a line is a
  * problem)</li>
  * <li>channel name: Pay1's channelName for our bills (the docs' EMR example uses ECLINIC)</li>
@@ -38,6 +40,8 @@ public class Pay1Mapping {
 	public static final String DEFAULT_DEPARTMENT = "billing.pay1.defaultDepartment";
 	
 	public static final String CHANNEL_NAME = "billing.pay1.channelName";
+	
+	public static final String USE_GENERAL_BILLER = "billing.pay1.useGeneralBillerId";
 	
 	public static final String STOCK_ITEM = "STOCK_ITEM";
 	
@@ -57,6 +61,8 @@ public class Pay1Mapping {
 	
 	private String channelName = DEFAULT_CHANNEL;
 	
+	private boolean useGeneralBiller;
+	
 	public static Pay1Mapping load() {
 		AdministrationService as = Context.getAdministrationService();
 		Pay1Mapping m = new Pay1Mapping();
@@ -65,7 +71,35 @@ public class Pay1Mapping {
 		m.billers = readMap(as.getGlobalProperty(BILLERS));
 		m.defaultDepartment = StringUtils.trimToNull(as.getGlobalProperty(DEFAULT_DEPARTMENT));
 		m.channelName = StringUtils.defaultIfBlank(as.getGlobalProperty(CHANNEL_NAME), DEFAULT_CHANNEL).trim();
+		m.useGeneralBiller = "true".equalsIgnoreCase(StringUtils.trim(as.getGlobalProperty(USE_GENERAL_BILLER)));
 		return m;
+	}
+	
+	/**
+	 * The Biller ID to send for this PHC: its own; the general one only when
+	 * {@value #USE_GENERAL_BILLER} is on; otherwise null (the bill must not go to Pay1).
+	 */
+	public String billerToUse(Location phc, String generalBillerId) {
+		String own = billerFor(phc);
+		if (own != null) {
+			return own;
+		}
+		return useGeneralBiller ? StringUtils.trimToNull(generalBillerId) : null;
+	}
+	
+	/** Why a PHC's bills cannot go to Pay1 without its own Biller ID, in plain words. */
+	public static String notSetUp(Location phc) {
+		return (phc != null ? phc.getName() : "This PHC")
+		        + " has no Pay1 Biller ID yet (Pay1 gives one per facility), so its"
+		        + " bills cannot go to Pay1. Set it in Administration > Pay1 (MediHealth) > Departments and terminals.";
+	}
+	
+	public boolean isUseGeneralBiller() {
+		return useGeneralBiller;
+	}
+	
+	public void setUseGeneralBiller(boolean useGeneralBiller) {
+		this.useGeneralBiller = useGeneralBiller;
 	}
 	
 	public void save() {
@@ -80,6 +114,8 @@ public class Pay1Mapping {
 		}
 		set(DEFAULT_DEPARTMENT, defaultDepartment, "Pay1 department for service types that are not mapped");
 		set(CHANNEL_NAME, channelName, "Pay1 channelName sent with MediHealth bills");
+		set(USE_GENERAL_BILLER, String.valueOf(useGeneralBiller),
+		    "MediHealth Pay1: true = a PHC without its own Biller ID uses the general one; false = its bills are not sent");
 	}
 	
 	/** The Pay1 department for a service type key, or the default; null when neither is set. */
