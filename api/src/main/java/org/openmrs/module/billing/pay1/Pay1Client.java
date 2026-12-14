@@ -75,6 +75,12 @@ public class Pay1Client {
 	}
 	
 	private Result call(String method, String path, Object jsonBody) {
+		if (Pay1Simulator.isOn()) {
+			// QA test mode: answered by the simulator, nothing reaches Pay1
+			Result simulated = Pay1Simulator.answer(method, path, jsonBody);
+			log.info("Pay1 (TEST MODE) {} {} -> HTTP {}", method, path, simulated.httpStatus);
+			return simulated;
+		}
 		Result r = new Result();
 		String problem = settings.problem();
 		if (problem != null) {

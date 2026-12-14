@@ -29,25 +29,25 @@ import static org.openmrs.module.billing.api.db.hibernate.PagingUtil.applyPaging
 /**
  * Hibernate implementation of {@link BillDAO}.
  * <p>
- * MediHealth patch of billing 2.1.4 (2026-10-27): bill lists (search and per patient) only show bills of the cash
- * points at the user's session location, when that location has cash points and the user is not a superuser, so
- * each PHC sees its own bills.
+ * MediHealth patch of billing 2.1.4 (2026-10-27): bill lists (search and per patient) only show
+ * bills of the cash points at the user's session location, when that location has cash points and
+ * the user is not a superuser, so each PHC sees its own bills.
  *
  * @see BillDAO
  * @see Bill
  */
 public class HibernateBillDAO implements BillDAO {
-
+	
 	private SessionFactory sessionFactory;
-
+	
 	public HibernateBillDAO(SessionFactory sessionFactory) {
 		this.sessionFactory = sessionFactory;
 	}
-
+	
 	protected void setSessionFactory(SessionFactory sessionFactory) {
 		this.sessionFactory = sessionFactory;
 	}
-
+	
 	/**
 	 * {@inheritDoc}
 	 */
@@ -55,7 +55,7 @@ public class HibernateBillDAO implements BillDAO {
 	public Bill getBill(@Nonnull Integer id) {
 		return sessionFactory.getCurrentSession().find(Bill.class, id);
 	}
-
+	
 	/**
 	 * {@inheritDoc}
 	 */
@@ -66,7 +66,7 @@ public class HibernateBillDAO implements BillDAO {
 		query.setParameter("uuid", uuid);
 		return query.getResultStream().findFirst().orElse(null);
 	}
-
+	
 	/**
 	 * {@inheritDoc}
 	 */
@@ -77,56 +77,56 @@ public class HibernateBillDAO implements BillDAO {
 		query.setParameter("receiptNumber", receiptNumber);
 		return query.getResultStream().findFirst().orElse(null);
 	}
-
+	
 	/**
 	 * {@inheritDoc}
 	 */
 	@Override
 	public List<Bill> getBillsByPatientUuid(@Nonnull String patientUuid, PagingInfo pagingInfo) {
 		Session session = sessionFactory.getCurrentSession();
-
+		
 		CriteriaBuilder cb = session.getCriteriaBuilder();
 		CriteriaQuery<Bill> cq = cb.createQuery(Bill.class);
 		Root<Bill> root = cq.from(Bill.class);
-
+		
 		List<Predicate> predicates = new ArrayList<>();
 		predicates.add(cb.equal(root.get("patient").get("uuid"), patientUuid));
 		addSessionLocationPredicate(root, predicates);
 		cq.where(predicates.toArray(new Predicate[0]));
 		cq.orderBy(cb.desc(root.get("dateCreated")));
-
+		
 		TypedQuery<Bill> query = session.createQuery(cq);
-
+		
 		applyPaging(query, pagingInfo, predicates, sessionFactory, Bill.class);
-
+		
 		return query.getResultList();
 	}
-
+	
 	/**
 	 * {@inheritDoc}
 	 */
 	@Override
 	public List<Bill> getBills(@Nonnull BillSearch billSearch, PagingInfo pagingInfo) {
 		Session session = sessionFactory.getCurrentSession();
-
+		
 		CriteriaBuilder cb = session.getCriteriaBuilder();
 		CriteriaQuery<Bill> cq = cb.createQuery(Bill.class);
 		Root<Bill> root = cq.from(Bill.class);
-
+		
 		List<Predicate> predicates = buildBillSearchPredicate(cb, root, billSearch);
-
+		
 		if (!predicates.isEmpty()) {
 			cq.where(predicates.toArray(new Predicate[0]));
 		}
 		cq.orderBy(cb.desc(root.get("dateCreated")));
-
+		
 		TypedQuery<Bill> query = session.createQuery(cq);
-
+		
 		applyPaging(query, pagingInfo, predicates, sessionFactory, Bill.class);
-
+		
 		return query.getResultList();
 	}
-
+	
 	/**
 	 * {@inheritDoc}
 	 */
@@ -135,7 +135,7 @@ public class HibernateBillDAO implements BillDAO {
 		sessionFactory.getCurrentSession().saveOrUpdate(bill);
 		return bill;
 	}
-
+	
 	/**
 	 * {@inheritDoc}
 	 */
@@ -143,14 +143,14 @@ public class HibernateBillDAO implements BillDAO {
 	public void purgeBill(@Nonnull Bill bill) {
 		sessionFactory.getCurrentSession().remove(bill);
 	}
-
+	
 	private List<Predicate> buildBillSearchPredicate(CriteriaBuilder cb, Root<Bill> root, BillSearch billSearch) {
 		List<Predicate> predicates = new ArrayList<>();
-
+		
 		if (billSearch.getPatientUuid() != null) {
 			predicates.add(cb.equal(root.get("patient").get("uuid"), billSearch.getPatientUuid()));
 		}
-
+		
 		if (billSearch.getPatientName() != null && !billSearch.getPatientName().trim().isEmpty()) {
 			List<Patient> matchingPatients = Context.getRegisteredComponent("patientDAO", HibernatePatientDAO.class)
 			        .getPatients(billSearch.getPatientName(), 0, null);
@@ -160,31 +160,31 @@ public class HibernateBillDAO implements BillDAO {
 				predicates.add(cb.disjunction());
 			}
 		}
-
+		
 		if (StringUtils.isNotEmpty(billSearch.getCashierUuid())) {
 			predicates.add(cb.equal(root.get("cashier").get("uuid"), billSearch.getCashierUuid()));
 		}
-
+		
 		if (billSearch.getCashPointUuid() != null) {
 			predicates.add(cb.equal(root.get("cashPoint").get("uuid"), billSearch.getCashPointUuid()));
 		}
-
+		
 		if (billSearch.getStatuses() != null && !billSearch.getStatuses().isEmpty()) {
 			predicates.add(root.get("status").in(billSearch.getStatuses()));
 		}
-
+		
 		if (!Boolean.TRUE.equals(billSearch.getIncludeVoided())) {
 			predicates.add(cb.equal(root.get("voided"), false));
 		}
-
+		
 		addSessionLocationPredicate(root, predicates);
-
+		
 		return predicates;
 	}
-
+	
 	/**
-	 * Only bills of the cash points at the session location (or its nearest parent with cash points); nothing is
-	 * added for superusers or when no such cash point exists.
+	 * Only bills of the cash points at the session location (or its nearest parent with cash points);
+	 * nothing is added for superusers or when no such cash point exists.
 	 */
 	private void addSessionLocationPredicate(Root<Bill> root, List<Predicate> predicates) {
 		User user = Context.getAuthenticatedUser();
@@ -193,13 +193,13 @@ public class HibernateBillDAO implements BillDAO {
 		}
 		List<CashPoint> cashPoints = new ArrayList<>();
 		CashPointService cashPointService = Context.getService(CashPointService.class);
-		for (Location l = Context.getUserContext().getLocation(); l != null && cashPoints.isEmpty(); l = l
-		        .getParentLocation()) {
+		for (Location l = Context.getUserContext().getLocation(); l != null
+		        && cashPoints.isEmpty(); l = l.getParentLocation()) {
 			cashPoints.addAll(cashPointService.getCashPointsByLocation(l, true));
 		}
 		if (!cashPoints.isEmpty()) {
 			predicates.add(root.get("cashPoint").in(cashPoints));
 		}
 	}
-
+	
 }

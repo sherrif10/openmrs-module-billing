@@ -18,7 +18,9 @@ import java.util.Map;
  * <li>departments: our service type (concept uuid of the billable service's type, or
  * {@link #STOCK_ITEM} for drugs billed from a stock item, or {@link #NO_TYPE}) → the Pay1
  * department name</li>
- * <li>terminals: PHC location uuid → the Pay1 terminal ID of that PHC</li>
+ * <li>terminals: PHC location uuid → the Pay1 terminal ID of that PHC (optional for Pay1)</li>
+ * <li>billers: PHC location uuid → the Pay1 Biller ID of that facility (Pay1 gives one per
+ * facility); the global Biller ID is used for a PHC without its own</li>
  * <li>default department: used for a service type that is not listed (empty = such a line is a
  * problem)</li>
  * <li>channel name: Pay1's channelName for our bills (the docs' EMR example uses ECLINIC)</li>
@@ -30,6 +32,8 @@ public class Pay1Mapping {
 	public static final String DEPARTMENTS = "billing.pay1.departmentMap";
 	
 	public static final String TERMINALS = "billing.pay1.terminalMap";
+	
+	public static final String BILLERS = "billing.pay1.billerMap";
 	
 	public static final String DEFAULT_DEPARTMENT = "billing.pay1.defaultDepartment";
 	
@@ -47,6 +51,8 @@ public class Pay1Mapping {
 	
 	private Map<String, String> terminals = new LinkedHashMap<>();
 	
+	private Map<String, String> billers = new LinkedHashMap<>();
+	
 	private String defaultDepartment;
 	
 	private String channelName = DEFAULT_CHANNEL;
@@ -56,6 +62,7 @@ public class Pay1Mapping {
 		Pay1Mapping m = new Pay1Mapping();
 		m.departments = readMap(as.getGlobalProperty(DEPARTMENTS));
 		m.terminals = readMap(as.getGlobalProperty(TERMINALS));
+		m.billers = readMap(as.getGlobalProperty(BILLERS));
 		m.defaultDepartment = StringUtils.trimToNull(as.getGlobalProperty(DEFAULT_DEPARTMENT));
 		m.channelName = StringUtils.defaultIfBlank(as.getGlobalProperty(CHANNEL_NAME), DEFAULT_CHANNEL).trim();
 		return m;
@@ -65,6 +72,8 @@ public class Pay1Mapping {
 		try {
 			set(DEPARTMENTS, JSON.writeValueAsString(departments), "Pay1: our service type -> Pay1 department (JSON)");
 			set(TERMINALS, JSON.writeValueAsString(terminals), "Pay1: PHC location uuid -> Pay1 terminal ID (JSON)");
+			set(BILLERS, JSON.writeValueAsString(billers),
+			    "Pay1: PHC location uuid -> the facility's Pay1 Biller ID (JSON)");
 		}
 		catch (IOException e) {
 			throw new IllegalStateException(e);
@@ -80,6 +89,25 @@ public class Pay1Mapping {
 	}
 	
 	/** The terminal of this location or of the nearest parent location that has one. */
+	/** The facility's own Pay1 Biller ID (walking up the location tree), or null. */
+	public String billerFor(Location location) {
+		for (Location l = location; l != null; l = l.getParentLocation()) {
+			String b = billers.get(l.getUuid());
+			if (StringUtils.isNotBlank(b)) {
+				return b;
+			}
+		}
+		return null;
+	}
+	
+	public Map<String, String> getBillers() {
+		return billers;
+	}
+	
+	public void setBillers(Map<String, String> billers) {
+		this.billers = clean(billers);
+	}
+	
 	public String terminalFor(Location location) {
 		for (Location l = location; l != null; l = l.getParentLocation()) {
 			String t = terminals.get(l.getUuid());
