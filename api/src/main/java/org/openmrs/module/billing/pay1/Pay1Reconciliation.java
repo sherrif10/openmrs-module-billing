@@ -131,7 +131,7 @@ public class Pay1Reconciliation {
 	}
 	
 	/** True when the bill's PHC is the given location, inside it, or contains it (null = every PHC). */
-	static boolean inScope(Location billPhc, Location scope) {
+	public static boolean inScope(Location billPhc, Location scope) {
 		if (scope == null) {
 			return true;
 		}

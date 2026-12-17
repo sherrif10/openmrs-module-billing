@@ -154,9 +154,15 @@
         <p class="hint" style="margin:0 0 4px">Fill in a PHC's own Pay1 login only if Pay1 gave that facility its own account; otherwise leave it empty and the general login is used.
           Passwords are stored encrypted and never shown again: leave the password empty to keep the saved one, and clear the username to remove a login.</p>
         <div class="scroll"><table class="map" id="phcTable"></table></div>
+        <h3>Registration and revisit fees (paid at Records through Pay1)</h3>
+        <p class="hint" style="margin:0 0 4px">A new patient pays the registration fee, a returning patient the revisit fee, before vital signs. Records makes the Pay1 bill from the patient chart after Start visit; MediHealth decides which fee from the patient's earlier visits. Walk-in lab patients pay only the lab test fee; non-paying visits pay nothing.</p>
+        <div class="grid">
+          <div><label for="feeRegistration">Registration fee (new patient)</label><select id="feeRegistration"></select></div>
+          <div><label for="feeRevisit">Revisit fee (returning patient)</label><select id="feeRevisit"></select></div>
+        </div>
         <label class="check" style="margin-top:12px"><input type="checkbox" id="useGeneralBiller"> Let PHCs without their own Biller ID use the general one (not recommended: Pay1 gives one per facility)</label>
         <datalist id="pay1Depts"></datalist>
-        <div class="row"><button id="saveMapBtn">Save departments, Biller IDs, logins and terminals</button></div>
+        <div class="row"><button id="saveMapBtn">Save departments, Biller IDs, logins, terminals and fees</button></div>
         <div id="saveMapMsg" class="msg"></div>
       </div>
     </div>
@@ -387,6 +393,9 @@
             '<td><label class="check" style="white-space:nowrap"><input type="checkbox" data-pay1only="' + esc(p.uuid) + '"' + (p.pay1OnlySince ? ' checked' : '') + ' aria-label="Pay1 only (no cash) at ' + esc(p.name) + '"> Pay1 only (no cash)</label>' +
             (p.pay1OnlySince ? '<div class="small">since ' + esc(when(p.pay1OnlySince)) + '</div>' : '') + '</td></tr>';
         }).join('') + '</tbody>';
+      var feeOpts = '<option value="">not set</option>' + (m.feeServices || []).map(function (f) { return '<option value="' + esc(f.uuid) + '">' + esc(f.name) + (f.type ? ' (' + esc(f.type) + ')' : '') + '</option>'; }).join('');
+      $('feeRegistration').innerHTML = feeOpts; $('feeRevisit').innerHTML = feeOpts;
+      $('feeRegistration').value = (m.visitFees || {}).registration || ''; $('feeRevisit').value = (m.visitFees || {}).revisit || '';
       $('useGeneralBiller').checked = !!m.useGeneralBiller;
       $('defaultDepartment').value = m.defaultDepartment || '';
       $('channelName').value = m.channelName || '';
@@ -406,7 +415,7 @@
       logins[uuid] = { username: i.value.trim(), password: pw ? pw.value : '' };
     });
     $('saveMapBtn').disabled = true; $('saveMapMsg').textContent = '';
-    call('POST', '/mapping', { departments: departments, terminals: terminals, billers: billers, logins: logins, pay1Only: pay1Only, useGeneralBiller: $('useGeneralBiller').checked, defaultDepartment: $('defaultDepartment').value, channelName: $('channelName').value })
+    call('POST', '/mapping', { departments: departments, terminals: terminals, billers: billers, logins: logins, pay1Only: pay1Only, visitFees: { registration: $('feeRegistration').value, revisit: $('feeRevisit').value }, useGeneralBiller: $('useGeneralBiller').checked, defaultDepartment: $('defaultDepartment').value, channelName: $('channelName').value })
       .then(function () { $('saveMapMsg').className = 'msg ok'; $('saveMapMsg').textContent = 'Saved.'; loadMapping(); loadReadiness(); })
       .catch(function (e) { fail(e, $('saveMapMsg')); })
       .then(function () { $('saveMapBtn').disabled = false; });

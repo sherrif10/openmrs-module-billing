@@ -30,6 +30,7 @@ import org.openmrs.module.billing.pay1.Pay1Sender;
 import org.openmrs.module.billing.pay1.Pay1Sending;
 import org.openmrs.module.billing.pay1.Pay1Simulator;
 import org.openmrs.module.billing.pay1.Pay1Status;
+import org.openmrs.module.billing.pay1.Pay1VisitFees;
 import org.openmrs.module.billing.pay1.Pay1Visits;
 import org.openmrs.module.billing.api.model.PaymentMode;
 import org.openmrs.module.billing.pay1.Pay1Settings;
@@ -305,6 +306,18 @@ public class Pay1RestController extends BaseRestController {
 		out.put("defaultDepartment", m.getDefaultDepartment());
 		out.put("channelName", m.getChannelName());
 		out.put("useGeneralBiller", m.isUseGeneralBiller());
+		// 2026-12-17: registration / revisit fees paid at Records through Pay1
+		out.put("visitFees", Pay1VisitFees.load());
+		List<Map<String, Object>> feeServices = new ArrayList<>();
+		for (BillableService s : Context.getService(BillableServiceService.class)
+		        .getBillableServices(new BillableServiceSearch(), null)) {
+			Map<String, Object> f = new LinkedHashMap<>();
+			f.put("uuid", s.getUuid());
+			f.put("name", s.getName());
+			f.put("type", s.getServiceType() != null ? s.getServiceType().getDisplayString() : null);
+			feeServices.add(f);
+		}
+		out.put("feeServices", feeServices);
 		
 		// Pay1's own departments, to pick from (needs a working connection)
 		Pay1Client.Result depts = new Pay1Client(Pay1Settings.load()).get("/departments/fetch");
@@ -438,9 +451,23 @@ public class Pay1RestController extends BaseRestController {
 				}
 			}
 		}
+		String[] fees = null;
+		if (body.get("visitFees") instanceof Map) {
+			Map<String, Object> vf = (Map<String, Object>) body.get("visitFees");
+			fees = new String[] { str(vf.get(Pay1VisitFees.REGISTRATION)), str(vf.get(Pay1VisitFees.REVISIT)) };
+			for (String uuid : fees) {
+				if (uuid != null
+				        && Context.getService(BillableServiceService.class).getBillableServiceByUuid(uuid) == null) {
+					return error(HttpStatus.BAD_REQUEST, "Unknown fee service");
+				}
+			}
+		}
 		m.save();
 		if (pay1Only != null) {
 			Pay1OnlyPhcs.save(pay1Only);
+		}
+		if (fees != null) {
+			Pay1VisitFees.save(fees[0], fees[1]);
 		}
 		if (body.get("logins") instanceof Map) {
 			// gap F: {phc uuid: {username, password}}; a blank password keeps the saved one for the same username
@@ -830,6 +857,121 @@ public class Pay1RestController extends BaseRestController {
 			}
 			return new ResponseEntity<Object>(out, HttpStatus.OK);
 		});
+	}
+	
+	/**
+	 * 2026-12-17, PHC patient flow: the registration fee (new patient) or revisit fee (returning
+	 * patient) of the patient's open visit, and the visit's other Pay1 bills (lab, drugs), for the
+	 * patient chart. {visit, due, reason, canCreate, kind, service, serviceName, price, bill, bills}.
+	 * Needs "View Cashier Bills"; canCreate = may make the fee bill ("Manage Cashier Bills").
+	 */
+	@RequestMapping(value = "/visit-fee", method = RequestMethod.GET)
+	@ResponseBody
+	public ResponseEntity<Object> visitFee(@RequestParam("patient") final String patientUuid) {
+		requireLogin();
+		if (!Context.hasPrivilege(org.openmrs.module.billing.api.util.PrivilegeConstants.VIEW_BILLS)) {
+			return error(HttpStatus.FORBIDDEN, "Viewing bills needs the privilege \"View Cashier Bills\"");
+		}
+		final boolean canCreate = Context.getAuthenticatedUser().isSuperUser()
+		        || Context.hasPrivilege(org.openmrs.module.billing.api.util.PrivilegeConstants.MANAGE_BILLS);
+		final org.openmrs.Location scope = seesAllPhcs() ? null : Context.getUserContext().getLocation();
+		return Pay1Privileges.run(() -> {
+			org.openmrs.Patient patient = Context.getPatientService().getPatientByUuid(StringUtils.trim(patientUuid));
+			if (patient == null) {
+				return error(HttpStatus.NOT_FOUND, "No patient " + patientUuid);
+			}
+			org.openmrs.Visit visit = openVisit(patient);
+			Map<String, Object> out = new LinkedHashMap<>();
+			out.put("visit", visit != null ? visit.getUuid() : null);
+			out.put("canCreate", canCreate);
+			if (visit == null) {
+				out.put("due", false);
+				out.put("reason", "NO_VISIT");
+				out.put("bills", Collections.emptyList());
+				return new ResponseEntity<Object>(out, HttpStatus.OK);
+			}
+			Map<String, String> fees = Pay1VisitFees.load();
+			String why = Pay1VisitFees.notDue(visit);
+			out.put("due", why == null);
+			out.put("reason", why);
+			Bill feeBill = null;
+			if (why == null) {
+				out.putAll(Pay1VisitFees.due(visit, fees));
+				feeBill = Pay1VisitFees.feeBill(visit, fees);
+				out.put("bill", feeBill != null && Pay1Status.inScope(feeBill, scope) ? Pay1Status.of(feeBill) : null);
+			}
+			List<Map<String, Object>> others = new ArrayList<>();
+			if (Pay1Visits.isPay1Visit(visit)) {
+				for (Bill b : Context.getService(BillService.class).getBillsByPatientUuid(patient.getUuid(),
+				    new PagingInfo(1, 50))) {
+					if (Boolean.TRUE.equals(b.getVoided()) || (feeBill != null && feeBill.getId().equals(b.getId()))
+					        || !Pay1Status.inScope(b, scope)) {
+						continue;
+					}
+					org.openmrs.Visit of = Pay1Visits.visitOf(b);
+					if (of != null && of.getId().equals(visit.getId())) {
+						others.add(Pay1Status.of(b));
+					}
+				}
+			}
+			out.put("bills", others);
+			return new ResponseEntity<Object>(out, HttpStatus.OK);
+		});
+	}
+	
+	/**
+	 * 2026-12-17: makes the open visit's registration or revisit fee bill (once) and sends it to Pay1
+	 * at once, so the patient can pay at the terminal. Body {visit}. Needs "Manage Cashier Bills" and,
+	 * for a user who is not a superuser, a visit at the PHC the user logged in at.
+	 */
+	@RequestMapping(value = "/visit-fee", method = RequestMethod.POST)
+	@ResponseBody
+	public ResponseEntity<Object> createVisitFee(@RequestBody Map<String, Object> body) {
+		requireLogin();
+		if (!Context.getAuthenticatedUser().isSuperUser()
+		        && !Context.hasPrivilege(org.openmrs.module.billing.api.util.PrivilegeConstants.MANAGE_BILLS)) {
+			return error(HttpStatus.FORBIDDEN, "Only Records (privilege \"Manage Cashier Bills\") can create the fee bill");
+		}
+		final org.openmrs.Location scope = seesAllPhcs() ? null : Context.getUserContext().getLocation();
+		final String visitUuid = str(body.get("visit"));
+		try {
+			Object made = Pay1Privileges.run(() -> {
+				org.openmrs.Visit visit = visitUuid == null ? null : Context.getVisitService().getVisitByUuid(visitUuid);
+				if (visit == null || visit.getStopDatetime() != null || Boolean.TRUE.equals(visit.getVoided())) {
+					return error(HttpStatus.NOT_FOUND, "No open visit " + visitUuid);
+				}
+				if (scope != null && !Pay1Reconciliation.inScope(visit.getLocation(), scope)) {
+					return error(HttpStatus.FORBIDDEN, "This visit is at another PHC");
+				}
+				return Pay1VisitFees.create(visit);
+			});
+			if (made instanceof ResponseEntity) {
+				return (ResponseEntity<Object>) made;
+			}
+			final Bill bill = (Bill) made;
+			Pay1Sender.sendNowIfPay1Visit(bill);
+			return new ResponseEntity<Object>(
+			        Pay1Privileges
+			                .run(() -> Pay1Status.of(Context.getService(BillService.class).getBillByUuid(bill.getUuid()))),
+			        HttpStatus.CREATED);
+		}
+		catch (IllegalArgumentException | IllegalStateException e) {
+			return error(HttpStatus.BAD_REQUEST, e.getMessage());
+		}
+	}
+	
+	/** The patient's open visit (the latest one started), or null. */
+	private static org.openmrs.Visit openVisit(org.openmrs.Patient patient) {
+		org.openmrs.Visit found = null;
+		for (org.openmrs.Visit v : Context.getVisitService().getActiveVisitsByPatient(patient)) {
+			if (Boolean.TRUE.equals(v.getVoided()) || v.getStartDatetime() == null) {
+				continue;
+			}
+			if (found == null || v.getStartDatetime().after(found.getStartDatetime())) {
+				found = v;
+			}
+		}
+		return found;
 	}
 	
 	/**

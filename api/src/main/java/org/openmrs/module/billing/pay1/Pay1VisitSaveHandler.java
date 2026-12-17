@@ -82,7 +82,9 @@ public class Pay1VisitSaveHandler implements SaveHandler<Visit> {
 		}
 		VisitAttribute method = paymentMethod(visit);
 		if (method == null) {
-			if (visit.getVisitId() == null && Pay1OnlyPhcs.since(visit.getLocation()) != null) {
+			// a non-paying (exempted) visit is billed nothing, so it does not become a Pay1 visit
+			if (visit.getVisitId() == null && !Pay1VisitFees.isNonPaying(visit)
+			        && Pay1OnlyPhcs.since(visit.getLocation()) != null) {
 				addPay1Method(visit);
 			}
 			return;
