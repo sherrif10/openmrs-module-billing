@@ -66,6 +66,9 @@ public class Pay1Readiness {
 		
 		public boolean ownLogin;
 		
+		/** 2026-12-17: takes payment through Pay1 only (no cash). */
+		public boolean pay1Only;
+		
 		public Phc(String uuid, String name, String ownBillerId, String terminalId, boolean ownLogin) {
 			this.uuid = uuid;
 			this.name = name;
@@ -141,12 +144,18 @@ public class Pay1Readiness {
 			} else {
 				terminal = "set";
 			}
+			if (!p.pay1Only) {
+				bad = true;
+				notes.add(
+				    "Still takes cash: tick \"Pay1 only (no cash)\" in Departments and terminals (cash is not allowed).");
+			}
 			Map<String, Object> row = new LinkedHashMap<>();
 			row.put("uuid", p.uuid);
 			row.put("name", p.name);
 			row.put("biller", biller);
 			row.put("login", p.ownLogin ? "own" : "general");
 			row.put("terminal", terminal);
+			row.put("cash", p.pay1Only ? "pay1Only" : "allowed");
 			row.put("ready", !bad);
 			row.put("notes", notes);
 			phcs.add(row);

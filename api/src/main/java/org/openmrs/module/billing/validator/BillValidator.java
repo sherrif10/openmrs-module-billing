@@ -16,6 +16,7 @@ import org.openmrs.module.billing.api.Pay1InvoiceService;
 import org.openmrs.module.billing.api.model.Pay1Invoice;
 import org.openmrs.module.billing.api.util.PrivilegeConstants;
 import org.openmrs.module.billing.pay1.Pay1BillLock;
+import org.openmrs.module.billing.pay1.Pay1OnlyPhcs;
 import org.openmrs.module.billing.api.model.Bill;
 import org.openmrs.module.billing.api.model.BillLineItem;
 import org.springframework.validation.Errors;
@@ -42,6 +43,21 @@ public class BillValidator implements Validator {
 			
 			validateLineItemsNotModified(bill, errors);
 			validateNotChangedAtPay1(bill, errors);
+			validatePay1Only(bill, errors);
+		}
+	}
+	
+	/**
+	 * MediHealth (2026-12-17): at a PHC that takes payment through Pay1 only, the cashier cannot record
+	 * cash, a transfer or a hand-made Pay1 payment ({@link Pay1OnlyPhcs}).
+	 */
+	private void validatePay1Only(Bill bill, Errors errors) {
+		if (Boolean.TRUE.equals(bill.getVoided())) {
+			return;
+		}
+		String code = Pay1OnlyPhcs.paymentRefusal(bill);
+		if (code != null) {
+			errors.reject(code, null, Pay1OnlyPhcs.text(code, null));
 		}
 	}
 	

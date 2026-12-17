@@ -20,6 +20,7 @@ import org.openmrs.api.context.Context;
 import org.openmrs.module.billing.api.PaymentModeService;
 import org.openmrs.module.billing.web.rest.controller.base.CashierResourceController;
 import org.openmrs.module.billing.api.model.PaymentMode;
+import org.openmrs.module.billing.pay1.Pay1OnlyPhcs;
 import org.openmrs.module.webservices.rest.web.RequestContext;
 import org.openmrs.module.webservices.rest.web.RestConstants;
 import org.openmrs.module.webservices.rest.web.annotation.Resource;
@@ -68,7 +69,8 @@ public class PaymentModeResource extends MetadataDelegatingCrudResource<PaymentM
 	public PageableResult doGetAll(RequestContext context) throws ResponseException {
 		boolean includeRetired = BooleanUtils.toBoolean(context.getParameter("includeAll"));
 		List<PaymentMode> paymentModes = paymentModeService.getPaymentModes(includeRetired);
-		return new NeedsPaging<>(paymentModes, context);
+		// MediHealth: only Pay1 is offered at a PHC that takes payment through Pay1 only (no cash)
+		return new NeedsPaging<>(Pay1OnlyPhcs.offered(paymentModes), context);
 	}
 	
 	@Override
