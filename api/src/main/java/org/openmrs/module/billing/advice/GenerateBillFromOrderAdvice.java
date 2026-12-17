@@ -88,6 +88,19 @@ public class GenerateBillFromOrderAdvice implements AfterReturningAdvice {
 			if (method.getName().equals("saveOrder") && args.length > 0 && args[0] instanceof Order) {
 				Order order = (Order) args[0];
 				
+				// MediHealth Pay1 (17 Dec 2026, client flow): on a Pay1 visit a drug is billed when the doctor
+				// signs it, so the patient pays before going to the pharmacy; a changed drug is billed again only
+				// once the old one is off its unsent bill (otherwise the pharmacy bills the difference)
+				if (order instanceof DrugOrder && order.getAction() != Order.Action.DISCONTINUE
+				        && order.getAction() != Order.Action.RENEW && DrugBillsAtSigning.applies(order)) {
+					boolean oldStillBilled = order.getAction() == Order.Action.REVISE && order.getPreviousOrder() != null
+					        && DrugBillsAtSigning.drop(order.getPreviousOrder(), DrugBillsAtSigning.STOPPED);
+					if (!oldStillBilled) {
+						new PharmacyBilling().billAtSigning((DrugOrder) order, new Date());
+					}
+					return;
+				}
+				
 				// Check if the order is a discontinuation, revision, or renewal
 				if (order.getAction().equals(Order.Action.DISCONTINUE) || order.getAction().equals(Order.Action.REVISE)
 				        || order.getAction().equals(Order.Action.RENEW)) {

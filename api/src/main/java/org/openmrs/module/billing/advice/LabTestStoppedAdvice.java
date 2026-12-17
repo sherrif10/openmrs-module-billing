@@ -28,7 +28,13 @@ public class LabTestStoppedAdvice implements AfterReturningAdvice {
 		try {
 			Order order = stoppedOrder(method.getName(), args);
 			if (order != null) {
-				LabBills.dropTest(order, reasonFor(method.getName()));
+				if (org.openmrs.api.db.hibernate.HibernateUtil
+				        .getRealObjectFromProxy(order) instanceof org.openmrs.DrugOrder) {
+					// MediHealth Pay1 (17 Dec 2026): a drug billed at signing comes off its unsent bill too
+					DrugBillsAtSigning.drop(order, DrugBillsAtSigning.STOPPED);
+				} else {
+					LabBills.dropTest(order, reasonFor(method.getName()));
+				}
 			}
 		}
 		catch (RuntimeException e) {

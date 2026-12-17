@@ -163,6 +163,69 @@ public class PharmacyBilling {
 		});
 	}
 	
+	/**
+	 * MediHealth Pay1 ({@link DrugBillsAtSigning}): bills a drug the doctor just signed on a Pay1
+	 * visit, at the prescribed quantity, joining the open drug bill of the same prescription
+	 * (encounter) while the automatic send cannot have taken it. Returns null, billing nothing, when
+	 * the amount is not certain (no price, or the quantity is not a whole number of the price unit),
+	 * the drug is already billed, or the signer is not a provider: the pharmacy then bills it.
+	 */
+	public Bill billAtSigning(DrugOrder order, java.util.Date now) {
+		return withPrivileges(() -> {
+			Encounter encounter = order.getEncounter();
+			org.openmrs.Visit visit = encounter == null ? null : encounter.getVisit();
+			if (visit == null || visit.getStartDatetime() == null || order.getPatient() == null) {
+				return null;
+			}
+			Priced p = price(order);
+			if (p.price == null || !DrugBillsAtSigning.billable(p.unit, order.getQuantityUnits(), order.getQuantity())) {
+				return null;
+			}
+			if (order.getId() != null && !Context.getService(org.openmrs.module.billing.api.Pay1InvoiceService.class)
+			        .getBillsByOrder(order).isEmpty()) {
+				return null;
+			}
+			List<Provider> providers = new ArrayList<>(
+			        Context.getProviderService().getProvidersByPerson(Context.getAuthenticatedUser().getPerson()));
+			if (providers.isEmpty()) {
+				return null;
+			}
+			CashPoint cashPoint = advice.findCashPoint(order);
+			BillLineItem line = new BillLineItem();
+			if (p.stockItem != null) {
+				line.setItem(p.stockItem);
+			} else {
+				line.setBillableService(p.service);
+			}
+			line.setPrice(p.price);
+			line.setQuantity(order.getQuantity().intValue());
+			line.setPriceName("per " + p.unit.getDisplayString());
+			boolean exempted = advice.checkIfOrderIsExempted(Context.getProgramWorkflowService(), order,
+			    ExemptionType.COMMODITY);
+			line.setPaymentStatus(exempted ? BillStatus.EXEMPTED : BillStatus.PENDING);
+			line.setOrder(order);
+			int delay = org.openmrs.module.billing.pay1.Pay1Sending.load().getDelayMinutes();
+			for (Bill open : Context.getService(org.openmrs.module.billing.api.Pay1InvoiceService.class)
+			        .getOpenBills(order.getPatient(), cashPoint, visit.getStartDatetime())) {
+				if (open.getStatus() == BillStatus.PENDING && !LabBills.hasPayment(open)
+				        && DrugBillsAtSigning.onlyDrugsOf(open, encounter)
+				        && LabBills.mayJoin(true, open.getDateCreated(), now, delay)) {
+					line.setLineItemOrder(open.getLineItems().size());
+					open.addLineItem(line);
+					return Context.getService(BillService.class).saveBill(open);
+				}
+			}
+			Bill bill = new Bill();
+			bill.setPatient(order.getPatient());
+			bill.setCashier(providers.get(0));
+			bill.setCashPoint(cashPoint);
+			bill.setStatus(BillStatus.PENDING);
+			line.setLineItemOrder(0);
+			bill.addLineItem(line);
+			return Context.getService(BillService.class).saveBill(bill);
+		});
+	}
+	
 	/** Active (not discontinued, not voided) NEW/REVISE drug orders of the encounter. */
 	private List<DrugOrder> drugOrders(Encounter encounter) {
 		List<DrugOrder> out = new ArrayList<>();
