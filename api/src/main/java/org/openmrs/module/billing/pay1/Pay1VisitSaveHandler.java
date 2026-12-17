@@ -7,6 +7,7 @@ import org.openmrs.PersonAttribute;
 import org.openmrs.User;
 import org.openmrs.Visit;
 import org.openmrs.VisitAttribute;
+import org.openmrs.VisitAttributeType;
 import org.openmrs.annotation.Handler;
 import org.openmrs.api.APIException;
 import org.openmrs.api.context.Context;
@@ -31,9 +32,15 @@ public class Pay1VisitSaveHandler implements SaveHandler<Visit> {
 	
 	static final String GET_GLOBAL_PROPERTIES = "Get Global Properties";
 	
+	static final String GET_VISIT_ATTRIBUTE_TYPES = "Get Visit Attribute Types";
+	
 	@Override
 	public void handle(Visit visit, User creator, Date dateCreated, String other) {
-		if (visit == null || visit.getPatient() == null || !newPay1Method(visit)) {
+		if (visit == null || visit.getPatient() == null) {
+			return;
+		}
+		pay1Only(visit);
+		if (!newPay1Method(visit)) {
 			return;
 		}
 		if (!hasPhone(visit.getPatient())) {
@@ -62,6 +69,73 @@ public class Pay1VisitSaveHandler implements SaveHandler<Visit> {
 			Context.removeProxyPrivilege(GET_GLOBAL_PROPERTIES);
 		}
 		return NOT_SET_UP.replace("{phc}", location != null ? location.getName() : "this PHC");
+	}
+	
+	/**
+	 * 2026-12-17, "Pay1 only (no cash)" ({@link Pay1OnlyPhcs}): at such a PHC a new visit without a
+	 * payment method gets Pay1, and a payment method other than Pay1 given in this save is refused.
+	 * Visits started before the PHC was switched keep theirs.
+	 */
+	static void pay1Only(Visit visit) {
+		if (Boolean.TRUE.equals(visit.getVoided())) {
+			return;
+		}
+		VisitAttribute method = paymentMethod(visit);
+		if (method == null) {
+			if (visit.getVisitId() == null && Pay1OnlyPhcs.since(visit.getLocation()) != null) {
+				addPay1Method(visit);
+			}
+			return;
+		}
+		if (visit.getVisitId() != null && method.getVisitAttributeId() != null) {
+			return; // not changed in this save
+		}
+		String refusal = Pay1OnlyPhcs.visitRefusal(visit.getLocation(), valueOf(method));
+		if (refusal != null) {
+			throw new APIException(refusal);
+		}
+	}
+	
+	static VisitAttribute paymentMethod(Visit visit) {
+		String type = Pay1Visits.visitPaymentAttributeType();
+		for (VisitAttribute a : visit.getActiveAttributes()) {
+			if (a.getAttributeType() != null && type.equals(a.getAttributeType().getUuid())) {
+				return a;
+			}
+		}
+		return null;
+	}
+	
+	static String valueOf(VisitAttribute a) {
+		String ref = StringUtils.trimToNull(a.getValueReference());
+		if (ref != null) {
+			return ref;
+		}
+		try {
+			Object v = a.getValue();
+			return v == null ? null : StringUtils.trimToNull(String.valueOf(v));
+		}
+		catch (RuntimeException e) {
+			return null;
+		}
+	}
+	
+	static void addPay1Method(Visit visit) {
+		Context.addProxyPrivilege(GET_VISIT_ATTRIBUTE_TYPES);
+		try {
+			VisitAttributeType type = Context.getVisitService()
+			        .getVisitAttributeTypeByUuid(Pay1Visits.visitPaymentAttributeType());
+			if (type == null || Boolean.TRUE.equals(type.getRetired())) {
+				return;
+			}
+			VisitAttribute a = new VisitAttribute();
+			a.setAttributeType(type);
+			a.setValueReferenceInternal(Pay1Visits.PAY1_PAYMENT_MODE_UUID);
+			visit.addAttribute(a);
+		}
+		finally {
+			Context.removeProxyPrivilege(GET_VISIT_ATTRIBUTE_TYPES);
+		}
 	}
 	
 	/**

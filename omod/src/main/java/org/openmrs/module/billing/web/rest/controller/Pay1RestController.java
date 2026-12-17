@@ -22,6 +22,7 @@ import org.openmrs.module.billing.pay1.Pay1Checker;
 import org.openmrs.module.billing.pay1.Pay1Client;
 import org.openmrs.module.billing.pay1.Pay1Logins;
 import org.openmrs.module.billing.pay1.Pay1Mapping;
+import org.openmrs.module.billing.pay1.Pay1OnlyPhcs;
 import org.openmrs.module.billing.pay1.Pay1Privileges;
 import org.openmrs.module.billing.pay1.Pay1Readiness;
 import org.openmrs.module.billing.pay1.Pay1Reconciliation;
@@ -283,6 +284,7 @@ public class Pay1RestController extends BaseRestController {
 		out.put("types", typeList);
 		
 		Pay1Logins logins = Pay1Logins.load();
+		Map<String, String> pay1Only = Pay1OnlyPhcs.load();
 		List<Map<String, Object>> phcList = new ArrayList<>();
 		for (Map.Entry<org.openmrs.Location, List<String>> e : phcsWithCashPoints().entrySet()) {
 			String uuid = e.getKey().getUuid();
@@ -295,6 +297,8 @@ public class Pay1RestController extends BaseRestController {
 			// gap F: the PHC's own Pay1 login; the password itself never leaves the server
 			p.put("loginUsername", logins.usernameOf(uuid));
 			p.put("loginPasswordSaved", logins.passwordSaved(uuid));
+			// 2026-12-17: Pay1 only (no cash) at this PHC, since when (UTC)
+			p.put("pay1OnlySince", pay1Only.get(uuid));
 			phcList.add(p);
 		}
 		out.put("phcs", phcList);
@@ -356,6 +360,7 @@ public class Pay1RestController extends BaseRestController {
 		Pay1Settings settings = Pay1Settings.load();
 		Pay1Mapping m = Pay1Mapping.load();
 		Pay1Logins logins = Pay1Logins.load();
+		Map<String, String> pay1Only = Pay1OnlyPhcs.load();
 		Pay1Readiness.Inputs in = new Pay1Readiness.Inputs();
 		in.testMode = Pay1Simulator.isOn();
 		in.settingsProblem = settings.problem();
@@ -370,8 +375,10 @@ public class Pay1RestController extends BaseRestController {
 		in.departments.putAll(m.getDepartments());
 		in.defaultDepartment = m.getDefaultDepartment();
 		for (org.openmrs.Location phc : phcsWithCashPoints().keySet()) {
-			in.phcs.add(new Pay1Readiness.Phc(phc.getUuid(), phc.getName(), m.billerFor(phc), m.terminalFor(phc),
-			        logins.hasOwnLogin(phc)));
+			Pay1Readiness.Phc row = new Pay1Readiness.Phc(phc.getUuid(), phc.getName(), m.billerFor(phc), m.terminalFor(phc),
+			        logins.hasOwnLogin(phc));
+			row.pay1Only = pay1Only.containsKey(phc.getUuid());
+			in.phcs.add(row);
 		}
 		return new ResponseEntity<Object>(Pay1Readiness.check(in), HttpStatus.OK);
 	}
@@ -403,7 +410,38 @@ public class Pay1RestController extends BaseRestController {
 		if (body.get("useGeneralBiller") instanceof Boolean) {
 			m.setUseGeneralBiller((Boolean) body.get("useGeneralBiller"));
 		}
+		// 2026-12-17: PHCs that take payment through Pay1 only (no cash); checked before anything is saved
+		Map<String, String> pay1Only = null;
+		if (body.get("pay1Only") instanceof List) {
+			List<String> on = new ArrayList<>();
+			for (Object o : (List<Object>) body.get("pay1Only")) {
+				String uuid = str(o);
+				if (uuid == null) {
+					continue;
+				}
+				org.openmrs.Location phc = Context.getLocationService().getLocationByUuid(uuid);
+				if (phc == null) {
+					return error(HttpStatus.BAD_REQUEST, "Unknown PHC");
+				}
+				if (m.billerToUse(phc, Pay1Settings.load().getBillerId()) == null) {
+					return error(HttpStatus.BAD_REQUEST, Pay1OnlyPhcs.NO_BILLER.replace("{phc}", phc.getName()));
+				}
+				on.add(uuid);
+			}
+			pay1Only = Pay1OnlyPhcs.switched(Pay1OnlyPhcs.load(), on, new java.util.Date());
+		} else if (!Pay1OnlyPhcs.load().isEmpty()) {
+			// the Biller IDs changed without the ticks: a Pay1-only PHC must keep a Biller ID
+			for (String uuid : Pay1OnlyPhcs.load().keySet()) {
+				org.openmrs.Location phc = Context.getLocationService().getLocationByUuid(uuid);
+				if (phc != null && m.billerToUse(phc, Pay1Settings.load().getBillerId()) == null) {
+					return error(HttpStatus.BAD_REQUEST, Pay1OnlyPhcs.NO_BILLER.replace("{phc}", phc.getName()));
+				}
+			}
+		}
 		m.save();
+		if (pay1Only != null) {
+			Pay1OnlyPhcs.save(pay1Only);
+		}
 		if (body.get("logins") instanceof Map) {
 			// gap F: {phc uuid: {username, password}}; a blank password keeps the saved one for the same username
 			Pay1Logins logins = Pay1Logins.load();

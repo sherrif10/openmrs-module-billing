@@ -166,9 +166,15 @@ public class Pay1GoLiveTest {
 		in.testMode = false;
 		in.departments.put("lab-type", "HEALTH-LAB");
 		in.departments.put("consult-type", "HEALTH-CONSULT");
-		in.phcs = Collections.singletonList(new Pay1Readiness.Phc("a", "Alafara PHC", "B-1", "T-0012", true));
+		Pay1Readiness.Phc alafara = new Pay1Readiness.Phc("a", "Alafara PHC", "B-1", "T-0012", true);
+		in.phcs = Collections.singletonList(alafara);
 		Map<String, Object> r = Pay1Readiness.check(in);
+		assertEquals("cash is not allowed: a PHC that still takes cash is not ready", false, r.get("ready"));
+		assertEquals("allowed", phcs(r).get(0).get("cash"));
+		alafara.pay1Only = true;
+		r = Pay1Readiness.check(in);
 		assertEquals(String.valueOf(r), true, r.get("ready"));
+		assertEquals("pay1Only", phcs(r).get(0).get("cash"));
 		assertEquals(0, r.get("problems"));
 		assertEquals("own", phcs(r).get(0).get("login"));
 	}

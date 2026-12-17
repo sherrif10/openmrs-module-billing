@@ -139,7 +139,9 @@
       <h2>Departments and terminals</h2>
       <p class="hint">Every bill line sent to Pay1 must name a Pay1 department, and every PHC needs its own Pay1 Biller ID and terminal ID.
         Pay1 gives these when MediHealth is onboarded. Pick from Pay1's list or type the name exactly as Pay1 gave it.
-        A PHC without its own Biller ID cannot send bills to Pay1, and Pay1 cannot be chosen at Start visit there.</p>
+        A PHC without its own Biller ID cannot send bills to Pay1, and Pay1 cannot be chosen at Start visit there.
+        Tick <b>Pay1 only (no cash)</b> for a PHC that is ready: from then on every new visit there is paid through Pay1, Start visit and the cashier offer only Pay1,
+        and no cash or other payment can be recorded; a bill is marked paid only when Pay1 confirms the payment.</p>
       <div id="mapMsg" class="msg"></div>
       <div id="mapBody" class="hidden">
         <h3>Our service types → Pay1 department</h3>
@@ -375,13 +377,15 @@
       var reconSel = $('reconPhc'), reconKeep = reconSel.value;
       reconSel.innerHTML = '<option value="">All PHCs</option>' + m.phcs.map(function (p) { return '<option value="' + esc(p.uuid) + '">' + esc(p.name) + '</option>'; }).join('');
       reconSel.value = reconKeep;
-      $('phcTable').innerHTML = '<thead><tr><th>PHC</th><th>Cash points</th><th>Pay1 Biller ID (one per facility)</th><th>Own Pay1 login (optional)</th><th>Pay1 terminal ID</th></tr></thead><tbody>' +
+      $('phcTable').innerHTML = '<thead><tr><th>PHC</th><th>Cash points</th><th>Pay1 Biller ID (one per facility)</th><th>Own Pay1 login (optional)</th><th>Pay1 terminal ID</th><th>Payment</th></tr></thead><tbody>' +
         m.phcs.map(function (p) {
           return '<tr><td>' + esc(p.name) + '</td><td class="small">' + esc(p.cashPoints.join(', ')) +
             '</td><td><input data-biller="' + esc(p.uuid) + '" value="' + esc(p.billerId || '') + '" placeholder="needed to use Pay1" aria-label="Pay1 Biller ID for ' + esc(p.name) + '"></td>' +
             '<td class="login"><input data-login-user="' + esc(p.uuid) + '" value="' + esc(p.loginUsername || '') + '" placeholder="general login" autocomplete="off" spellcheck="false" aria-label="Pay1 username for ' + esc(p.name) + '">' +
             '<input type="password" data-login-pw="' + esc(p.uuid) + '" autocomplete="new-password" placeholder="' + (p.loginPasswordSaved ? 'password saved' : 'password') + '" aria-label="Pay1 password for ' + esc(p.name) + '"></td>' +
-            '<td><input data-phc="' + esc(p.uuid) + '" value="' + esc(p.terminalId || '') + '" placeholder="not set" aria-label="Pay1 terminal ID for ' + esc(p.name) + '"></td></tr>';
+            '<td><input data-phc="' + esc(p.uuid) + '" value="' + esc(p.terminalId || '') + '" placeholder="not set" aria-label="Pay1 terminal ID for ' + esc(p.name) + '"></td>' +
+            '<td><label class="check" style="white-space:nowrap"><input type="checkbox" data-pay1only="' + esc(p.uuid) + '"' + (p.pay1OnlySince ? ' checked' : '') + ' aria-label="Pay1 only (no cash) at ' + esc(p.name) + '"> Pay1 only (no cash)</label>' +
+            (p.pay1OnlySince ? '<div class="small">since ' + esc(when(p.pay1OnlySince)) + '</div>' : '') + '</td></tr>';
         }).join('') + '</tbody>';
       $('useGeneralBiller').checked = !!m.useGeneralBiller;
       $('defaultDepartment').value = m.defaultDepartment || '';
@@ -394,13 +398,15 @@
     document.querySelectorAll('input[data-biller]').forEach(function (i) { if (i.value.trim()) billers[i.getAttribute('data-biller')] = i.value.trim(); });
     document.querySelectorAll('input[data-type]').forEach(function (i) { if (i.value.trim()) departments[i.getAttribute('data-type')] = i.value.trim(); });
     document.querySelectorAll('input[data-phc]').forEach(function (i) { if (i.value.trim()) terminals[i.getAttribute('data-phc')] = i.value.trim(); });
+    var pay1Only = [];
+    document.querySelectorAll('input[data-pay1only]').forEach(function (i) { if (i.checked) pay1Only.push(i.getAttribute('data-pay1only')); });
     var logins = {};
     document.querySelectorAll('input[data-login-user]').forEach(function (i) {
       var uuid = i.getAttribute('data-login-user'), pw = document.querySelector('input[data-login-pw="' + uuid + '"]');
       logins[uuid] = { username: i.value.trim(), password: pw ? pw.value : '' };
     });
     $('saveMapBtn').disabled = true; $('saveMapMsg').textContent = '';
-    call('POST', '/mapping', { departments: departments, terminals: terminals, billers: billers, logins: logins, useGeneralBiller: $('useGeneralBiller').checked, defaultDepartment: $('defaultDepartment').value, channelName: $('channelName').value })
+    call('POST', '/mapping', { departments: departments, terminals: terminals, billers: billers, logins: logins, pay1Only: pay1Only, useGeneralBiller: $('useGeneralBiller').checked, defaultDepartment: $('defaultDepartment').value, channelName: $('channelName').value })
       .then(function () { $('saveMapMsg').className = 'msg ok'; $('saveMapMsg').textContent = 'Saved.'; loadMapping(); loadReadiness(); })
       .catch(function (e) { fail(e, $('saveMapMsg')); })
       .then(function () { $('saveMapBtn').disabled = false; });
@@ -426,7 +432,8 @@
   var PILL = {
     biller: { own: ['COMPLETED', 'Own'], general: ['PENDING', 'General'], missing: ['REVERSED', 'Missing'] },
     login: { own: ['COMPLETED', 'Own'], general: ['GREY', 'General'] },
-    terminal: { set: ['COMPLETED', 'Set'], missing: ['PENDING', 'Missing'], test: ['REVERSED', 'Test value'] }
+    terminal: { set: ['COMPLETED', 'Set'], missing: ['PENDING', 'Missing'], test: ['REVERSED', 'Test value'] },
+    cash: { pay1Only: ['COMPLETED', 'Pay1 only'], allowed: ['REVERSED', 'Cash allowed'] }
   };
   function pill(kind, v) { var x = (PILL[kind] || {})[v] || ['GREY', v]; return '<span class="pill ' + x[0] + '">' + esc(x[1]) + '</span>'; }
   function loadReadiness() {
@@ -438,11 +445,11 @@
       var bad = r.issues.filter(function (i) { return i.level === 'bad'; }), warn = r.issues.filter(function (i) { return i.level !== 'bad'; });
       if (bad.length) html += '<ul class="issues bad">' + bad.map(function (i) { return '<li>' + esc(i.text) + '</li>'; }).join('') + '</ul>';
       if (warn.length) html += '<ul class="issues warn">' + warn.map(function (i) { return '<li>' + esc(i.text) + '</li>'; }).join('') + '</ul>';
-      html += '<div class="scroll"><table class="map" id="goLiveTable"><thead><tr><th>PHC</th><th>Biller ID</th><th>Login</th><th>Terminal ID</th><th>Status</th></tr></thead><tbody>' +
+      html += '<div class="scroll"><table class="map" id="goLiveTable"><thead><tr><th>PHC</th><th>Biller ID</th><th>Login</th><th>Terminal ID</th><th>Payment</th><th>Status</th></tr></thead><tbody>' +
         r.phcs.map(function (p) {
           return '<tr data-phc-name="' + esc(p.name) + '"><td>' + esc(p.name) + (p.notes.length ? '<div class="small">' + p.notes.map(esc).join('<br>') + '</div>' : '') +
             '</td><td>' + pill('biller', p.biller) + '</td><td>' + pill('login', p.login) + '</td><td>' + pill('terminal', p.terminal) +
-            '</td><td>' + (p.ready ? '<span class="pill COMPLETED">Ready</span>' : '<span class="pill REVERSED">Not ready</span>') + '</td></tr>';
+            '</td><td>' + pill('cash', p.cash) + '</td><td>' + (p.ready ? '<span class="pill COMPLETED">Ready</span>' : '<span class="pill REVERSED">Not ready</span>') + '</td></tr>';
         }).join('') + '</tbody></table></div>';
       $('goLiveBody').innerHTML = html;
     }).catch(function (e) { fail(e, $('goLiveMsg')); });

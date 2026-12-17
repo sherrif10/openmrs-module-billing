@@ -141,7 +141,8 @@ public class Pay1Checker {
 		payment.setAmount(amount);
 		payment.setAmountTendered(amount);
 		bill.addPayment(payment);
-		Context.getService(BillService.class).saveBill(bill);
+		// the only Pay1 payment a Pay1-only PHC accepts: Pay1's own confirmation (Pay1OnlyPhcs)
+		Pay1OnlyPhcs.recordingPay1(() -> Context.getService(BillService.class).saveBill(bill));
 	}
 	
 	/** True when the bill already holds a (non-voided) Pay1 payment of this amount. */
