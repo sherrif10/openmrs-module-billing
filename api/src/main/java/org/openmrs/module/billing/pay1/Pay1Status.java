@@ -29,6 +29,34 @@ public final class Pay1Status {
 	private Pay1Status() {
 	}
 	
+	/** Our answer when a bill expired in MediHealth is named (Pay1: cancelling is the EMR's job). */
+	public static final String BILL_EXPIRED = "Bill Expired";
+	
+	/**
+	 * Whether a bill sent to Pay1 can still be paid, in words for Pay1: "Pending" (it can), "Completed"
+	 * (already paid), "Reversed", "Bill Expired" (voided in MediHealth, not paid within the expiry
+	 * days, or already marked EXPIRED) or "Not found" (unknown, or never reached Pay1).
+	 */
+	public static String payableAnswer(Pay1Invoice inv, boolean billVoided, int expiryDays, java.util.Date now) {
+		if (inv == null || inv.getStatus() == null || inv.getStatus() == Pay1InvoiceStatus.FAILED) {
+			return "Not found";
+		}
+		switch (inv.getStatus()) {
+			case COMPLETED:
+				return "Completed";
+			case REVERSED:
+				return "Reversed";
+			case EXPIRED:
+				return BILL_EXPIRED;
+			default:
+				java.util.Date sent = inv.getDateSent() != null ? inv.getDateSent() : inv.getDateCreated();
+				if (billVoided || (sent != null && sent.before(DateUtils.addDays(now, -Math.max(1, expiryDays))))) {
+					return BILL_EXPIRED;
+				}
+				return "Pending";
+		}
+	}
+	
 	public static Map<String, Object> of(Bill b) {
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("bill", b.getUuid());
