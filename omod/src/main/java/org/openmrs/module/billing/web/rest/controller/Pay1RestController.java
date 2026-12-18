@@ -838,10 +838,16 @@ public class Pay1RestController extends BaseRestController {
 	
 	/**
 	 * The answer for the first named bill MediHealth knows (by invoiceID, else Pay1's reference), or
-	 * "Not found". Read-only; runs without a login, so it lends itself only the read privilege.
+	 * "Not found". Read-only; runs without a login, so it lends itself only the two read privileges
+	 * (bills, and the expiry-days setting).
 	 */
+	private static final String[] ANSWER_PRIVILEGES = { org.openmrs.module.billing.api.util.PrivilegeConstants.VIEW_BILLS,
+	        org.openmrs.util.PrivilegeConstants.GET_GLOBAL_PROPERTIES };
+	
 	private static String payableAnswer(List<String> candidates) {
-		Context.addProxyPrivilege(org.openmrs.module.billing.api.util.PrivilegeConstants.VIEW_BILLS);
+		for (String p : ANSWER_PRIVILEGES) {
+			Context.addProxyPrivilege(p);
+		}
 		try {
 			Pay1InvoiceService service = Context.getService(Pay1InvoiceService.class);
 			int days = Pay1Sending.load().getExpiryDays();
@@ -866,7 +872,9 @@ public class Pay1RestController extends BaseRestController {
 			return "Not found";
 		}
 		finally {
-			Context.removeProxyPrivilege(org.openmrs.module.billing.api.util.PrivilegeConstants.VIEW_BILLS);
+			for (String p : ANSWER_PRIVILEGES) {
+				Context.removeProxyPrivilege(p);
+			}
 		}
 	}
 	
