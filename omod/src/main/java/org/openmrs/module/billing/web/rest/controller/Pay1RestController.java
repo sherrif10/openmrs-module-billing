@@ -766,12 +766,12 @@ public class Pay1RestController extends BaseRestController {
 	
 	/**
 	 * Pay1's payment notice. No login: it only queues the invoiceID/reference it names for the sync
-	 * task, which then asks Pay1 itself; nothing in the notice is trusted or stored. Always answered
-	 * with HTTP 200 (Pay1 retries a notice that is not acknowledged). When a bill it names has expired
-	 * in MediHealth the answer also says "Bill Expired" (Pay1: cancelling unpaid bills is the EMR's
-	 * job).
+	 * task, which then asks Pay1 itself; nothing in the notice is trusted or stored. Always answered in
+	 * JSON (also to a browser) with HTTP 200 (Pay1 retries a notice that is not acknowledged). When a
+	 * bill it names has expired in MediHealth the answer also says "Bill Expired" (Pay1: cancelling
+	 * unpaid bills is the EMR's job).
 	 */
-	@RequestMapping(value = "/callback", method = { RequestMethod.POST, RequestMethod.GET })
+	@RequestMapping(value = "/callback", method = { RequestMethod.POST, RequestMethod.GET }, produces = "application/json")
 	@ResponseBody
 	public ResponseEntity<Object> callback(@RequestBody(required = false) Map<String, Object> body,
 	        @RequestParam(value = "invoiceID", required = false) String invoiceIdParam,
@@ -809,7 +809,7 @@ public class Pay1RestController extends BaseRestController {
 	 * word ("Pending", "Completed", "Reversed", "Bill Expired", "Not found"), never patient details.
 	 * ?invoiceID= (our bill, e.g. MH-0495-2) or ?reference= (Pay1's), or the same in a JSON body.
 	 */
-	@RequestMapping(value = "/validate", method = { RequestMethod.POST, RequestMethod.GET })
+	@RequestMapping(value = "/validate", method = { RequestMethod.POST, RequestMethod.GET }, produces = "application/json")
 	@ResponseBody
 	public ResponseEntity<Object> validateForPay1(@RequestBody(required = false) Map<String, Object> body,
 	        @RequestParam(value = "invoiceID", required = false) String invoiceIdParam,
