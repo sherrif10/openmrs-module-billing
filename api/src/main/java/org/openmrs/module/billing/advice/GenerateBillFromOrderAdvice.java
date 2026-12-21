@@ -108,6 +108,11 @@ public class GenerateBillFromOrderAdvice implements AfterReturningAdvice {
 					return;
 				}
 				
+				// MediHealth Pay1 (20 Dec 2026): on a Pay1 visit the lab makes the lab bill itself, with the
+				// prices and total in front of it ("Create Pay1 bill" in Laboratory > Tests ordered)
+				if (order instanceof TestOrder && LabBillByLab.appliesTo(order)) {
+					return;
+				}
 				// MediHealth Pay1 (20 Dec 2026): at a Pay1-only PHC nothing is billed for a visit that was not
 				// started with Pay1 (checked here, so the order itself is never refused because of its bill)
 				String refused = org.openmrs.module.billing.pay1.Pay1OnlyPhcs.billRefusal(orderLocation(order),
