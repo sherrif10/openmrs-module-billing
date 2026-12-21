@@ -32,6 +32,15 @@ public final class Pay1LabGate {
 	static final String NOT_PAID = "Not paid yet: %s is on Pay1 bill %s (NGN %s%s). The patient pays it at the "
 	        + "Pay1 terminal or with the Pay1 app; start the test when it shows Paid.";
 	
+	static final String NOT_BILLED = "Not billed yet: %s has no bill. Press \"Create Pay1 bill\" under the patient's "
+	        + "tests (it shows each test's price and the total), let the patient pay at the Pay1 terminal, then start "
+	        + "the test when it shows Paid.";
+	
+	/** True when a bill (any state but voided) holds the test: exempted or replaced ones count. */
+	static boolean onAnyBill(Order order) {
+		return !Context.getService(Pay1InvoiceService.class).getBillsByOrder(order).isEmpty();
+	}
+	
 	private Pay1LabGate() {
 	}
 	
@@ -65,6 +74,12 @@ public final class Pay1LabGate {
 			}
 		}
 		if (unpaid == null) {
+			// 20 Dec 2026: the lab makes the bill itself; a test with a price on no bill is not paid either
+			if (org.openmrs.module.billing.advice.LabBillByLab.enabled()
+			        && org.openmrs.module.billing.advice.LabBillByLab.priced(real) && !onAnyBill(real)) {
+				String name = real.getConcept() != null ? real.getConcept().getDisplayString() : "This test";
+				return String.format(NOT_BILLED, name);
+			}
 			return null;
 		}
 		String test = real.getConcept() != null ? real.getConcept().getDisplayString() : "This test";
