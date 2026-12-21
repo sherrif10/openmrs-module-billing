@@ -114,4 +114,16 @@ public class Pay1InvoiceServiceImpl extends BaseOpenmrsService implements Pay1In
 		}
 		return dao.getOpenBills(patient, cashPoint, createdSince);
 	}
+	
+	@Override
+	@Transactional(readOnly = true)
+	public List<Bill> getBillsAfter(Integer billId, int max) {
+		return dao.getBillsAfter(billId, max);
+	}
+	
+	@Override
+	@Transactional(readOnly = true)
+	public Integer getLatestBillId() {
+		return dao.getLatestBillId();
+	}
 }

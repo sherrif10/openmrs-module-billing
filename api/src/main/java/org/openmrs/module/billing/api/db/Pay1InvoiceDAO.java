@@ -41,4 +41,8 @@ public interface Pay1InvoiceDAO {
 	
 	List<Bill> getOpenBills(org.openmrs.Patient patient, org.openmrs.module.billing.api.model.CashPoint cashPoint,
 	        Date createdSince);
+	
+	List<Bill> getBillsAfter(Integer billId, int max);
+	
+	Integer getLatestBillId();
 }

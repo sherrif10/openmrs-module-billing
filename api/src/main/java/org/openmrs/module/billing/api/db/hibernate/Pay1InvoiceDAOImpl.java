@@ -202,4 +202,18 @@ public class Pay1InvoiceDAOImpl implements Pay1InvoiceDAO {
 		        .setParameter("pending", BillStatus.PENDING).setParameter("patient", patient)
 		        .setParameter("cashPoint", cashPoint).setParameter("since", createdSince).setMaxResults(10).list();
 	}
+	
+	/** Bills (not voided) made after the given bill id, oldest first: the "new bill" sound. */
+	@Override
+	public List<Bill> getBillsAfter(Integer billId, int max) {
+		return sessionFactory.getCurrentSession()
+		        .createQuery("from Bill b where b.voided = false and b.id > :id order by b.id asc", Bill.class)
+		        .setParameter("id", billId == null ? 0 : billId).setMaxResults(Math.max(1, max)).list();
+	}
+	
+	@Override
+	public Integer getLatestBillId() {
+		Object max = sessionFactory.getCurrentSession().createQuery("select max(b.id) from Bill b").uniqueResult();
+		return max == null ? 0 : ((Number) max).intValue();
+	}
 }

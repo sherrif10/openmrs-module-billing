@@ -87,4 +87,12 @@ public interface Pay1InvoiceService extends OpenmrsService {
 	@Authorized({ PrivilegeConstants.VIEW_BILLS })
 	List<Bill> getOpenBills(org.openmrs.Patient patient, org.openmrs.module.billing.api.model.CashPoint cashPoint,
 	        Date createdSince);
+	
+	/** Bills (not voided) made after the given bill id, oldest first, at most {@code max}. */
+	@Authorized({ PrivilegeConstants.VIEW_BILLS })
+	List<Bill> getBillsAfter(Integer billId, int max);
+	
+	/** The id of the newest bill, 0 when there is none. */
+	@Authorized({ PrivilegeConstants.VIEW_BILLS })
+	Integer getLatestBillId();
 }
