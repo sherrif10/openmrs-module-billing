@@ -44,6 +44,7 @@ public class BillValidator implements Validator {
 			validateLineItemsNotModified(bill, errors);
 			validateNotChangedAtPay1(bill, errors);
 			validatePay1Only(bill, errors);
+			validateNewBillNeedsPay1Visit(bill, errors);
 		}
 	}
 	
@@ -58,6 +59,25 @@ public class BillValidator implements Validator {
 		String code = Pay1OnlyPhcs.paymentRefusal(bill);
 		if (code != null) {
 			errors.reject(code, null, Pay1OnlyPhcs.text(code, null));
+		}
+	}
+	
+	/**
+	 * MediHealth (2026-12-20): at a Pay1-only PHC no bill (for any service) is made for a patient whose
+	 * visit was not started with Pay1 ({@link Pay1OnlyPhcs#newBillRefusal}).
+	 */
+	private void validateNewBillNeedsPay1Visit(Bill bill, Errors errors) {
+		String code = Pay1OnlyPhcs.newBillRefusal(bill);
+		if (code != null) {
+			org.openmrs.Location phc = null;
+			Context.addProxyPrivilege("Get Visits");
+			try {
+				phc = org.openmrs.module.billing.pay1.Pay1Status.phcOf(bill);
+			}
+			finally {
+				Context.removeProxyPrivilege("Get Visits");
+			}
+			errors.reject(code, null, Pay1OnlyPhcs.text(code, phc));
 		}
 	}
 	

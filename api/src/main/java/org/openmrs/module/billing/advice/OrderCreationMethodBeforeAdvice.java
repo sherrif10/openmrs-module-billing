@@ -69,6 +69,11 @@ public class OrderCreationMethodBeforeAdvice implements MethodBeforeAdvice {
 				if (!fetchPatientPayingCategory(order)) {
 					return;
 				}
+				// MediHealth Pay1 (20 Dec 2026): never bill at a Pay1-only PHC without a Pay1 visit
+				if (org.openmrs.module.billing.pay1.Pay1OnlyPhcs
+				        .billRefusal(GenerateBillFromOrderAdvice.orderLocation(order), LabBills.visitOf(order)) != null) {
+					return;
+				}
 				
 				// Check if the order already exists by looking at the database
 				if (orderService.getOrderByUuid(order.getUuid()) == null) {

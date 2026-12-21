@@ -225,6 +225,12 @@ public final class Pay1OnlyPhcs {
 		if (CODE_HAND_MADE_PAY1.equals(code)) {
 			return HAND_MADE_PAY1;
 		}
+		if (CODE_NO_PAY1_VISIT.equals(code)) {
+			return named(NO_PAY1_VISIT, phc);
+		}
+		if (CODE_NO_VISIT.equals(code)) {
+			return named(NO_VISIT, phc);
+		}
 		return named(CODE_NOT_ON_PAY1.equals(code) ? NOT_ON_PAY1 : PAYMENT_REFUSED, phc);
 	}
 	
@@ -285,6 +291,112 @@ public final class Pay1OnlyPhcs {
 			}
 		}
 		return null;
+	}
+	
+	// ---- new bills (2026-12-20)
+	
+	/**
+	 * Global property: "false" lets bills be made at a Pay1-only PHC for a visit that was not started
+	 * with Pay1 (default: refused).
+	 */
+	public static final String GP_BILLS_NEED_PAY1_VISIT = "billing.pay1.billsNeedPay1Visit";
+	
+	public static final String CODE_NO_PAY1_VISIT = "billing.pay1.noPay1Visit";
+	
+	public static final String CODE_NO_VISIT = "billing.pay1.noVisit";
+	
+	public static final String NO_PAY1_VISIT = "No bill can be made: {phc} takes payment through Pay1 only, and this "
+	        + "patient's visit was not started with Pay1 as the payment method. End the visit, start a new one with "
+	        + "Pay1, then make the bill.";
+	
+	public static final String NO_VISIT = "No bill can be made: {phc} takes payment through Pay1 only, and this patient "
+	        + "has no visit open. Start a visit with Pay1 as the payment method, then make the bill.";
+	
+	/** Set while MediHealth itself bills an order it has already checked (the order billing advice). */
+	private static final ThreadLocal<Boolean> CHECKED = new ThreadLocal<>();
+	
+	/** True unless the global property {@value #GP_BILLS_NEED_PAY1_VISIT} is "false". */
+	public static boolean billsNeedPay1Visit() {
+		Context.addProxyPrivilege(GET_GLOBAL_PROPERTIES);
+		try {
+			return !"false".equalsIgnoreCase(
+			    StringUtils.trimToEmpty(Context.getAdministrationService().getGlobalProperty(GP_BILLS_NEED_PAY1_VISIT)));
+		}
+		finally {
+			Context.removeProxyPrivilege(GET_GLOBAL_PROPERTIES);
+		}
+	}
+	
+	/**
+	 * Runs a bill save that was checked beforehand with
+	 * {@link #billRefusal(Location, org.openmrs.Visit)}.
+	 */
+	public static <T> T checkedAlready(java.util.function.Supplier<T> save) {
+		Boolean before = CHECKED.get();
+		CHECKED.set(Boolean.TRUE);
+		try {
+			return save.get();
+		}
+		finally {
+			if (before == null) {
+				CHECKED.remove();
+			} else {
+				CHECKED.set(before);
+			}
+		}
+	}
+	
+	/**
+	 * Why a bill cannot be made at this PHC for this visit (a message code, see {@link #text}), or
+	 * null. At a Pay1-only PHC every bill needs a visit that was started with Pay1.
+	 */
+	public static String billRefusal(Location phc, org.openmrs.Visit visit) {
+		Map<String, String> phcs = load();
+		if (phcs.isEmpty() || phc == null) {
+			return null;
+		}
+		Date since = sinceIn(phcs, phc);
+		if (since == null || !billsNeedPay1Visit()) {
+			return null;
+		}
+		Context.addProxyPrivilege(GET_GLOBAL_PROPERTIES);
+		try {
+			return newBillRule(since, visit != null, visit != null && Pay1Visits.isPay1Visit(visit));
+		}
+		finally {
+			Context.removeProxyPrivilege(GET_GLOBAL_PROPERTIES);
+		}
+	}
+	
+	/** The rule itself: at a Pay1-only PHC (since != null) a bill needs an open Pay1 visit. */
+	public static String newBillRule(Date since, boolean hasVisit, boolean pay1Visit) {
+		if (since == null || pay1Visit) {
+			return null;
+		}
+		return hasVisit ? CODE_NO_PAY1_VISIT : CODE_NO_VISIT;
+	}
+	
+	/**
+	 * Why this save must not make this new bill (a message code), or null. Existing bills, voided
+	 * bills, adjustments of an existing bill and bills MediHealth already checked are never refused.
+	 */
+	public static String newBillRefusal(Bill bill) {
+		if (bill == null || bill.getId() != null || Boolean.TRUE.equals(bill.getVoided()) || bill.getBillAdjusted() != null
+		        || Boolean.TRUE.equals(CHECKED.get())) {
+			return null;
+		}
+		if (load().isEmpty()) {
+			return null;
+		}
+		Context.addProxyPrivilege(GET_VISITS);
+		Context.addProxyPrivilege(GET_GLOBAL_PROPERTIES);
+		try {
+			return billRefusal(Pay1Status.phcOf(bill), Pay1Visits.visitOf(bill));
+		}
+		finally {
+			Context.removeProxyPrivilege(GET_GLOBAL_PROPERTIES);
+			Context.removeProxyPrivilege(GET_VISITS);
+		}
 	}
 	
 	// ---- payment-method lists

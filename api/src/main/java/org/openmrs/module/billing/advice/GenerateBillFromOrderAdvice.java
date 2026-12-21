@@ -108,6 +108,15 @@ public class GenerateBillFromOrderAdvice implements AfterReturningAdvice {
 					return;
 				}
 				
+				// MediHealth Pay1 (20 Dec 2026): at a Pay1-only PHC nothing is billed for a visit that was not
+				// started with Pay1 (checked here, so the order itself is never refused because of its bill)
+				String refused = org.openmrs.module.billing.pay1.Pay1OnlyPhcs.billRefusal(orderLocation(order),
+				    LabBills.visitOf(order));
+				if (refused != null) {
+					log.info("Order {} not billed: {}", order.getUuid(), refused);
+					return;
+				}
+				
 				Patient patient = order.getPatient();
 				String cashierUUID = Context.getAuthenticatedUser().getUuid();
 				
@@ -161,6 +170,12 @@ public class GenerateBillFromOrderAdvice implements AfterReturningAdvice {
 				Context.removeProxyPrivilege(privilege);
 			}
 		}
+	}
+	
+	/** Where the order was placed: its encounter's location, else the session's. */
+	static Location orderLocation(Order order) {
+		Location location = order.getEncounter() != null ? order.getEncounter().getLocation() : null;
+		return location != null ? location : Context.getUserContext().getLocation();
 	}
 	
 	/** True unless the global property {@link #GP_AUTO_BILL_DRUG_ORDERS} is "false". */
@@ -320,14 +335,14 @@ public class GenerateBillFromOrderAdvice implements AfterReturningAdvice {
 					// gap H: the visit's tests go on one bill (one payment at the Pay1 terminal)
 					billLineItem.setLineItemOrder(labBill.getLineItems().size());
 					labBill.addLineItem(billLineItem);
-					billService.saveBill(labBill);
+					org.openmrs.module.billing.pay1.Pay1OnlyPhcs.checkedAlready(() -> billService.saveBill(labBill));
 					return;
 				}
 				activeBill.setCashier(providers.get(0));
 				activeBill.setCashPoint(cashPoint);
 				activeBill.addLineItem(billLineItem);
 				activeBill.setStatus(BillStatus.PENDING);
-				billService.saveBill(activeBill);
+				org.openmrs.module.billing.pay1.Pay1OnlyPhcs.checkedAlready(() -> billService.saveBill(activeBill));
 			} else {
 				log.error("User is not a provider");
 			}
