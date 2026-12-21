@@ -212,7 +212,9 @@ public class PharmacyBilling {
 				        && LabBills.mayJoin(true, open.getDateCreated(), now, delay)) {
 					line.setLineItemOrder(open.getLineItems().size());
 					open.addLineItem(line);
-					return Context.getService(BillService.class).saveBill(open);
+					// checked by DrugBillsAtSigning.applies (a Pay1 visit); runs inside the doctor's order save
+					return org.openmrs.module.billing.pay1.Pay1OnlyPhcs
+					        .checkedAlready(() -> Context.getService(BillService.class).saveBill(open));
 				}
 			}
 			Bill bill = new Bill();
@@ -222,7 +224,8 @@ public class PharmacyBilling {
 			bill.setStatus(BillStatus.PENDING);
 			line.setLineItemOrder(0);
 			bill.addLineItem(line);
-			return Context.getService(BillService.class).saveBill(bill);
+			return org.openmrs.module.billing.pay1.Pay1OnlyPhcs
+			        .checkedAlready(() -> Context.getService(BillService.class).saveBill(bill));
 		});
 	}
 	
