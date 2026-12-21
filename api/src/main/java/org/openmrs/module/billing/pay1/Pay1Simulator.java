@@ -72,15 +72,15 @@ public final class Pay1Simulator {
 			if (bill == null) {
 				return fail(r, 404, "Transaction not found");
 			}
-			Map<String, Object> data = new LinkedHashMap<>(bill);
-			data.remove("billerID");
-			return ok(r, 200, "Transaction retrieved successfully", data);
+			// Pay1 (18 Dec 2026): answers carry the BillerID and the MRN (customerID)
+			return ok(r, 200, "Transaction retrieved successfully", new LinkedHashMap<>(bill));
 		}
 		return fail(r, 404, "Resource not found");
 	}
 	
 	/**
-	 * A simulated patient action on Pay1: "pay", "reverse" or "wrongAmount" (paid, but NGN 1). Returns
+	 * A simulated patient action on Pay1: "pay", "reverse", "wrongAmount" (paid, but NGN 1),
+	 * "otherBiller" or "otherPatient" (paid, but the answer names another facility / patient). Returns
 	 * the bill as Pay1 holds it, or null when Pay1 (simulated) does not know the invoice.
 	 */
 	public static Map<String, Object> simulate(String invoiceId, String action) {
@@ -91,6 +91,13 @@ public final class Pay1Simulator {
 		String paymentRef = "PAY-TEST-" + RandomStringUtils.randomAlphanumeric(8).toUpperCase();
 		if ("reverse".equals(action)) {
 			bill.put("status", "REVERSED");
+		} else if ("otherBiller".equals(action) || "otherPatient".equals(action)) {
+			// paid, but Pay1's answer names another facility / another patient
+			bill.put("status", "COMPLETED");
+			bill.put("paymentMethod", "CARD");
+			bill.put("paymentReference", paymentRef);
+			bill.put("otherBiller".equals(action) ? "billerID" : "customerID",
+			    "otherBiller".equals(action) ? "OTHER-BILLER-TEST" : "OTHER-MRN-TEST");
 		} else if ("wrongAmount".equals(action)) {
 			bill.put("status", "COMPLETED");
 			bill.put("totalAmount", new BigDecimal("1.00"));

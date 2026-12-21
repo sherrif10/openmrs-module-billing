@@ -96,6 +96,12 @@ public class Pay1Checker {
 			return service.savePay1Invoice(invoice);
 		}
 		// COMPLETED
+		String other = checkOtherParty() ? otherParty(data, billerIdOf(bill), invoice.getCustomerId()) : null;
+		if (other != null) {
+			invoice.setLastError(other);
+			log.warn("Pay1 invoice {}: {}", invoice.getInvoiceId(), other);
+			return service.savePay1Invoice(invoice);
+		}
 		BigDecimal paid = Pay1Sender.toAmount(data.get("totalAmount"));
 		if (paid != null && invoice.getAmount() != null && paid.compareTo(invoice.getAmount()) != 0) {
 			invoice.setLastError(AMOUNT_MISMATCH + "NGN " + paid.toPlainString() + " but the bill sent was NGN "
@@ -129,6 +135,67 @@ public class Pay1Checker {
 		log.info("Pay1 invoice {} COMPLETED ({} {})", invoice.getInvoiceId(), invoice.getPaymentMethod(),
 		    invoice.getPaymentReference());
 		return service.savePay1Invoice(invoice);
+	}
+	
+	/** Start of the problem text when Pay1's answer names another facility or patient. */
+	static final String OTHER_PARTY = "Pay1's answer names ";
+	
+	/**
+	 * Pay1 identifies a payment by invoiceID + BillerID, and its answers carry the BillerID and the MRN
+	 * (customerID). When Pay1 names them and they are not the PHC and the patient the bill was sent
+	 * for, the bill is not marked paid. Only checked when Pay1 gives them.
+	 *
+	 * @return null when they match (or are not given), else the problem text
+	 */
+	static String otherParty(Map<String, Object> data, String billerId, String customerId) {
+		String theirBiller = field(data, "billerid");
+		if (theirBiller != null && billerId != null && !same(theirBiller, billerId)) {
+			return OTHER_PARTY + "another facility (BillerID " + theirBiller + ", this PHC is " + billerId.trim()
+			        + "): not marked paid, check it with Pay1";
+		}
+		String theirCustomer = field(data, "customerid", "mrn");
+		if (theirCustomer != null && customerId != null && !same(theirCustomer, customerId)) {
+			return OTHER_PARTY + "another patient (MRN " + theirCustomer + ", the bill was sent for " + customerId.trim()
+			        + "): not marked paid, check it with Pay1";
+		}
+		return null;
+	}
+	
+	/** Off with the global property billing.pay1.checkBillerAndMrn = false. */
+	public static final String GP_CHECK_OTHER_PARTY = "billing.pay1.checkBillerAndMrn";
+	
+	static boolean checkOtherParty() {
+		return !"false".equalsIgnoreCase(
+		    StringUtils.trim(Context.getAdministrationService().getGlobalProperty(GP_CHECK_OTHER_PARTY)));
+	}
+	
+	/** Equal when only case, spaces or punctuation differ. */
+	static boolean same(String a, String b) {
+		return a.replaceAll("[^A-Za-z0-9]", "").equalsIgnoreCase(b.replaceAll("[^A-Za-z0-9]", ""));
+	}
+	
+	/** A value of Pay1's answer by field name, ignoring case, spaces and underscores. */
+	static String field(Map<String, Object> data, String... names) {
+		if (data == null) {
+			return null;
+		}
+		for (Map.Entry<String, Object> e : data.entrySet()) {
+			String key = String.valueOf(e.getKey()).toLowerCase().replaceAll("[^a-z0-9]", "");
+			for (String n : names) {
+				if (n.equals(key) && e.getValue() != null && !(e.getValue() instanceof Map)) {
+					return StringUtils.trimToNull(String.valueOf(e.getValue()));
+				}
+			}
+		}
+		return null;
+	}
+	
+	/**
+	 * The BillerID the bill was sent with: its PHC's own, else the general one (as Pay1BillBuilder).
+	 */
+	private static String billerIdOf(Bill bill) {
+		org.openmrs.Location phc = bill.getCashPoint() != null ? bill.getCashPoint().getLocation() : null;
+		return Pay1Mapping.load().billerToUse(phc, Pay1Settings.forBill(bill).getBillerId());
 	}
 	
 	/** A "Pay1" payment for the amount sent; the bill settles itself (PAID when fully covered). */

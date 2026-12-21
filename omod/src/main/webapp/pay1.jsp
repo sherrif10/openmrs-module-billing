@@ -501,7 +501,9 @@
               '<div class="sim" style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap">' +
               '<button class="secondary simulate" data-inv="' + esc(i.uuid) + '" data-act="pay">Simulate patient payment</button>' +
               '<button class="secondary simulate" data-inv="' + esc(i.uuid) + '" data-act="reverse">Simulate reversal</button>' +
-              '<button class="secondary simulate" data-inv="' + esc(i.uuid) + '" data-act="wrongAmount">Simulate wrong amount</button></div>' : '') + '</td></tr>';
+              '<button class="secondary simulate" data-inv="' + esc(i.uuid) + '" data-act="wrongAmount">Simulate wrong amount</button>' +
+              '<button class="secondary simulate" data-inv="' + esc(i.uuid) + '" data-act="otherPatient">Simulate other patient</button>' +
+              '<button class="secondary simulate" data-inv="' + esc(i.uuid) + '" data-act="otherBiller">Simulate other facility</button></div>' : '') + '</td></tr>';
         }).join('') + '</tbody>';
       $('invTable').classList.remove('hidden');
       document.querySelectorAll('button.simulate').forEach(function (b) {

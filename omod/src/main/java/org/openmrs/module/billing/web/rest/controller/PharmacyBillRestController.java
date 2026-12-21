@@ -123,6 +123,14 @@ public class PharmacyBillRestController extends BaseRestController {
 				}
 			}
 		}
+		// MediHealth Pay1 (20 Dec 2026): at a Pay1-only PHC no bill for a visit not started with Pay1
+		final Encounter enc = encounter;
+		String refused = org.openmrs.module.billing.pay1.Pay1Privileges
+		        .run(() -> org.openmrs.module.billing.pay1.Pay1OnlyPhcs.billRefusal(enc.getLocation(), enc.getVisit()));
+		if (refused != null) {
+			return error(HttpStatus.BAD_REQUEST,
+			    org.openmrs.module.billing.pay1.Pay1OnlyPhcs.text(refused, enc.getLocation()));
+		}
 		try {
 			Bill bill = new PharmacyBilling().generate(encounter, uuids, quantities);
 			Map<String, Object> out = new LinkedHashMap<>();

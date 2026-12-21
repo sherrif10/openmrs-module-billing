@@ -766,41 +766,116 @@ public class Pay1RestController extends BaseRestController {
 	
 	/**
 	 * Pay1's payment notice. No login: it only queues the invoiceID/reference it names for the sync
-	 * task, which then asks Pay1 itself; nothing in the notice is trusted or stored.
+	 * task, which then asks Pay1 itself; nothing in the notice is trusted or stored. Always answered in
+	 * JSON (also to a browser) with HTTP 200 (Pay1 retries a notice that is not acknowledged). When a
+	 * bill it names has expired in MediHealth the answer also says "Bill Expired" (Pay1: cancelling
+	 * unpaid bills is the EMR's job).
 	 */
-	@RequestMapping(value = "/callback", method = { RequestMethod.POST, RequestMethod.GET })
+	@RequestMapping(value = "/callback", method = { RequestMethod.POST, RequestMethod.GET }, produces = "application/json")
 	@ResponseBody
-	@SuppressWarnings("unchecked")
 	public ResponseEntity<Object> callback(@RequestBody(required = false) Map<String, Object> body,
 	        @RequestParam(value = "invoiceID", required = false) String invoiceIdParam,
 	        @RequestParam(value = "reference", required = false) String referenceParam) {
+		List<String> candidates = new ArrayList<>();
+		for (String p : new String[] { invoiceIdParam, referenceParam }) {
+			if (StringUtils.isNotBlank(p) && !candidates.contains(p.trim())) {
+				candidates.add(p.trim());
+			}
+		}
+		for (String c : Pay1Callbacks.referencesIn(body)) {
+			if (!candidates.contains(c)) {
+				candidates.add(c);
+			}
+		}
 		int queued = 0;
-		List<Object> candidates = new ArrayList<>();
-		candidates.add(invoiceIdParam);
-		candidates.add(referenceParam);
-		// Pay1's notice names the bill (invoiceID / "Bill ID") and its own reference; field names vary
-		String[] keys = { "invoiceID", "invoiceId", "invoice_id", "billID", "billId", "bill_id", "reference" };
-		List<Map<String, Object>> parts = new ArrayList<>();
-		if (body != null) {
-			parts.add(body);
-			if (body.get("data") instanceof Map) {
-				parts.add((Map<String, Object>) body.get("data"));
-			}
-		}
-		for (Map<String, Object> part : parts) {
-			for (String k : keys) {
-				candidates.add(part.get(k));
-			}
-		}
-		for (Object c : candidates) {
-			if (c != null && Pay1Callbacks.request(String.valueOf(c))) {
+		for (String c : candidates) {
+			if (Pay1Callbacks.request(c)) {
 				queued++;
 			}
 		}
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("received", true);
 		out.put("queued", queued);
+		String answer = candidates.isEmpty() ? null : payableAnswer(candidates);
+		if (Pay1Status.BILL_EXPIRED.equals(answer)) {
+			out.put("status", answer);
+			out.put("message", answer);
+		}
 		return new ResponseEntity<Object>(out, HttpStatus.OK);
+	}
+	
+	/**
+	 * For Pay1 before it takes a payment: can this bill still be paid? No login; answers only a status
+	 * word ("Pending", "Completed", "Reversed", "Bill Expired", "Not found"), never patient details.
+	 * ?invoiceID= (our bill, e.g. MH-0495-2) or ?reference= (Pay1's), or the same in a JSON body.
+	 */
+	@RequestMapping(value = "/validate", method = { RequestMethod.POST, RequestMethod.GET }, produces = "application/json")
+	@ResponseBody
+	public ResponseEntity<Object> validateForPay1(@RequestBody(required = false) Map<String, Object> body,
+	        @RequestParam(value = "invoiceID", required = false) String invoiceIdParam,
+	        @RequestParam(value = "reference", required = false) String referenceParam) {
+		List<String> candidates = new ArrayList<>();
+		for (String p : new String[] { invoiceIdParam, referenceParam }) {
+			if (StringUtils.isNotBlank(p)) {
+				candidates.add(p.trim());
+			}
+		}
+		candidates.addAll(Pay1Callbacks.referencesIn(body));
+		Map<String, Object> out = new LinkedHashMap<>();
+		if (candidates.isEmpty()) {
+			out.put("status", "Not found");
+			out.put("message", "Give the invoiceID");
+			return new ResponseEntity<Object>(out, HttpStatus.BAD_REQUEST);
+		}
+		String answer = payableAnswer(candidates);
+		out.put("invoiceID", candidates.get(0).length() > 64 ? candidates.get(0).substring(0, 64) : candidates.get(0));
+		out.put("status", answer);
+		out.put("payable", "Pending".equals(answer));
+		out.put("message", Pay1Status.BILL_EXPIRED.equals(answer) ? answer
+		        : "Pending".equals(answer) ? "Bill can be paid" : "Bill cannot be paid (" + answer + ")");
+		return new ResponseEntity<Object>(out, HttpStatus.OK);
+	}
+	
+	/**
+	 * The answer for the first named bill MediHealth knows (by invoiceID, else Pay1's reference), or
+	 * "Not found". Read-only; runs without a login, so it lends itself only the two read privileges
+	 * (bills, and the expiry-days setting).
+	 */
+	private static final String[] ANSWER_PRIVILEGES = { org.openmrs.module.billing.api.util.PrivilegeConstants.VIEW_BILLS,
+	        org.openmrs.util.PrivilegeConstants.GET_GLOBAL_PROPERTIES };
+	
+	private static String payableAnswer(List<String> candidates) {
+		for (String p : ANSWER_PRIVILEGES) {
+			Context.addProxyPrivilege(p);
+		}
+		try {
+			Pay1InvoiceService service = Context.getService(Pay1InvoiceService.class);
+			int days = Pay1Sending.load().getExpiryDays();
+			for (String c : candidates) {
+				if (c == null || c.length() > 64 || !c.matches("[A-Za-z0-9_.|-]+")) {
+					continue;
+				}
+				Pay1Invoice inv = service.getPay1InvoiceByInvoiceId(c);
+				if (inv == null) {
+					inv = service.getPay1InvoiceByReference(c);
+				}
+				if (inv != null) {
+					Bill bill = inv.getBill();
+					return Pay1Status.payableAnswer(inv, bill != null && Boolean.TRUE.equals(bill.getVoided()), days,
+					    new Date());
+				}
+			}
+			return "Not found";
+		}
+		catch (RuntimeException e) {
+			org.slf4j.LoggerFactory.getLogger(Pay1RestController.class).warn("Pay1 bill answer failed: {}", e.getMessage());
+			return "Not found";
+		}
+		finally {
+			for (String p : ANSWER_PRIVILEGES) {
+				Context.removeProxyPrivilege(p);
+			}
+		}
 	}
 	
 	/**
