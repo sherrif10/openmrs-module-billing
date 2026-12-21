@@ -24,7 +24,14 @@ import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigDecimal;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -36,6 +43,11 @@ import java.util.Map;
  * bills: [{uuid, receiptNumber, invoiceId, patient, total, kind, createdBy, pay1Visit}]}, bills
  * with something to pay only. For staff who handle bills: cashiers and records ("View/Manage
  * Cashier Bills"), the lab ("App: laboratory") and the pharmacy (dispense privilege).
+ * <p>
+ * 2026-12-21: the sound itself. Both answers above carry "sound": the uploaded sound's version, or
+ * null for the app's built-in chime. GET /sound plays it; GET /sound/info describes it; POST /sound
+ * (JSON {name, data: the file in base64}) and DELETE /sound (back to the built-in chime) are for
+ * the system admin only, as the sound is the same for every PHC.
  */
 @Controller
 @RequestMapping(value = "/rest/" + RestConstants.VERSION_1 + CashierResourceController.BILLING_NAMESPACE
@@ -64,6 +76,7 @@ public class BillAlertsRestController extends BaseRestController {
 			if (after == null || after < 0) {
 				out.put("latest", service.getLatestBillId());
 				out.put("bills", bills);
+				out.put("sound", BillAlertSound.version());
 				return new ResponseEntity<Object>(out, HttpStatus.OK);
 			}
 			int latest = after;
@@ -95,8 +108,117 @@ public class BillAlertsRestController extends BaseRestController {
 			}
 			out.put("latest", latest);
 			out.put("bills", bills);
+			out.put("sound", BillAlertSound.version());
 			return new ResponseEntity<Object>(out, HttpStatus.OK);
 		});
+	}
+	
+	/** The uploaded sound, for everyone who hears new bills (404 when the built-in chime is used). */
+	@RequestMapping(value = "/sound", method = RequestMethod.GET)
+	public void sound(HttpServletResponse response) throws IOException {
+		if (!Context.isAuthenticated()) {
+			throw new APIAuthenticationException("Log in first");
+		}
+		if (!mayHear()) {
+			writeError(response, HttpStatus.FORBIDDEN, "Only staff who handle bills get the new bill sound");
+			return;
+		}
+		Map<String, Object> info = BillAlertSound.info();
+		if (info == null) {
+			writeError(response, HttpStatus.NOT_FOUND, "No sound uploaded: the built-in chime is used");
+			return;
+		}
+		byte[] data = Files.readAllBytes(BillAlertSound.file().toPath());
+		String type = BillAlertSound.typeOf(data);
+		response.setStatus(HttpServletResponse.SC_OK);
+		response.setContentType(type == null ? "application/octet-stream" : type);
+		response.setContentLength(data.length);
+		response.setHeader("Cache-Control", "private, max-age=86400");
+		response.setHeader("X-Content-Type-Options", "nosniff");
+		response.getOutputStream().write(data);
+		response.flushBuffer();
+	}
+	
+	/** What sound is used now, and whether this user may change it. */
+	@RequestMapping(value = "/sound/info", method = RequestMethod.GET)
+	@ResponseBody
+	public ResponseEntity<Object> soundInfo() {
+		if (!Context.isAuthenticated()) {
+			throw new APIAuthenticationException("Log in first");
+		}
+		if (!mayHear() && !mayChangeSound()) {
+			return error(HttpStatus.FORBIDDEN, "Only staff who handle bills get the new bill sound");
+		}
+		return new ResponseEntity<Object>(describe(BillAlertSound.info()), HttpStatus.OK);
+	}
+	
+	/** The system admin uploads the sound everyone hears: JSON {name, data: the file in base64}. */
+	@RequestMapping(value = "/sound", method = RequestMethod.POST)
+	@ResponseBody
+	public ResponseEntity<Object> uploadSound(HttpServletRequest request) throws IOException {
+		if (!Context.isAuthenticated()) {
+			throw new APIAuthenticationException("Log in first");
+		}
+		if (!mayChangeSound()) {
+			return error(HttpStatus.FORBIDDEN, "Only the system admin can change the new bill sound");
+		}
+		BillAlertSound.Upload up = BillAlertSound.upload(readAtMost(request.getInputStream(), BillAlertSound.MAX_BODY + 1));
+		if (up.refusal != null) {
+			return error(HttpStatus.BAD_REQUEST, up.refusal);
+		}
+		Map<String, Object> saved = BillAlertSound.save(up.data, up.name, Context.getAuthenticatedUser());
+		return new ResponseEntity<Object>(describe(saved), HttpStatus.CREATED);
+	}
+	
+	/** Back to the app's built-in chime. */
+	@RequestMapping(value = "/sound", method = RequestMethod.DELETE)
+	@ResponseBody
+	public ResponseEntity<Object> removeSound() throws IOException {
+		if (!Context.isAuthenticated()) {
+			throw new APIAuthenticationException("Log in first");
+		}
+		if (!mayChangeSound()) {
+			return error(HttpStatus.FORBIDDEN, "Only the system admin can change the new bill sound");
+		}
+		BillAlertSound.remove(Context.getAuthenticatedUser());
+		return new ResponseEntity<Object>(describe(null), HttpStatus.OK);
+	}
+	
+	/** The sound is the same for every PHC, so only the system admin may change it. */
+	static boolean mayChangeSound() {
+		return Context.getAuthenticatedUser().isSuperUser();
+	}
+	
+	private static Map<String, Object> describe(Map<String, Object> info) {
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("custom", info != null);
+		out.put("name", info == null ? null : info.get("name"));
+		out.put("type", info == null ? null : info.get("type"));
+		out.put("size", info == null ? null : info.get("size"));
+		out.put("uploadedBy", info == null ? null : info.get("uploadedBy"));
+		out.put("uploadedAt", info == null ? null : info.get("uploadedAt"));
+		out.put("version", info == null ? null : info.get("version"));
+		out.put("maxBytes", BillAlertSound.MAX_BYTES);
+		out.put("canChange", mayChangeSound());
+		return out;
+	}
+	
+	/** Reads the body, but no more than {@code limit} bytes (a bigger body is refused as too big). */
+	static byte[] readAtMost(InputStream in, int limit) throws IOException {
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		byte[] buf = new byte[8192];
+		int n;
+		while (out.size() < limit && (n = in.read(buf, 0, Math.min(buf.length, limit - out.size()))) != -1) {
+			out.write(buf, 0, n);
+		}
+		return out.toByteArray();
+	}
+	
+	private static void writeError(HttpServletResponse response, HttpStatus status, String message) throws IOException {
+		response.setStatus(status.value());
+		response.setContentType("application/json;charset=UTF-8");
+		response.getWriter().write("{\"error\":\"" + message.replace("\"", "'") + "\"}");
+		response.flushBuffer();
 	}
 	
 	static boolean mayHear() {
